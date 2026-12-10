@@ -19218,7 +19218,7 @@
                         "description": "Successful user token negotiation for a single scope",
                         "examples": {
                             "application/json": {
-                                "access_token": "xoxp-XXXXXXXX-XXXXXXXX-XXXXX",
+                                "access_token": "XXXX",
                                 "enterprise_id": null,
                                 "scope": "groups:write",
                                 "team_id": "TXXXXXXXXX",
@@ -19327,7 +19327,7 @@
                         "description": "Success example using a workspace app produces a very different kind of response",
                         "examples": {
                             "application/json": {
-                                "access_token": "xoxa-access-token-string",
+                                "access_token": "XXXX",
                                 "app_id": "A012345678",
                                 "app_user_id": "U0AB12ABC",
                                 "authorizing_user_id": "U0HTT3Q0G",
@@ -19446,10 +19446,10 @@
                         "description": "Successful token request with scopes for both a bot user and a user token",
                         "examples": {
                             "application/json": {
-                                "access_token": "xoxb-XXXXXXXXXXX-XXXXXXXXXXX-XXXXXXXXXXXXXXXXXXXXXXXX",
+                                "access_token": "XXXX",
                                 "app_id": "A0KRD7HC3",
                                 "authed_user": {
-                                    "access_token": "xoxp-1234",
+                                    "access_token": "XXXX",
                                     "id": "U1234",
                                     "scope": "chat:write",
                                     "token_type": "user"
