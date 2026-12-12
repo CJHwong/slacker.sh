@@ -87,6 +87,19 @@ There can be up to eight other people; the token owner is included automatically
 Group opening requires `mpim:write`, which existing installs must grant separately.
 See [SKILL.md](SKILL.md#sending-to-group-chats).
 
+## Workspace directory
+
+```sh
+slacker.sh directory users
+slacker.sh directory groups
+slacker.sh directory channels
+```
+
+Read a roster, join group memberships by ID, or inventory active public
+channels. Users and channels return one page per call. Follow
+[`next_cursor`](SKILL.md#read-the-workspace-directory) to collect the rest.
+The roster can include email addresses and deactivated accounts.
+
 ## Resumable exports
 
 Collectors can opt into one-request pages on the existing commands:

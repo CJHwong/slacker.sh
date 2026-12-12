@@ -55,6 +55,7 @@ Quick reference — the common path from intent to command (prefix each with
 |---|---|
 | Catch up on a channel | `read-channel '#chan' --since 7d` |
 | Export a whole channel or DM | `read-channel C123 --export --before <snapshot-ts>`, then resume the returned cursor; page each discovered thread with `read-message --export` |
+| Read workspace users, groups or public channels | `directory users`, `directory groups`, `directory channels` |
 | List every channel and DM, archived included | `list-conversations` |
 | Read a thread from a link | `read-message <permalink>` |
 | Search | `search "deploy postmortem" --in #chan --from @user` |
@@ -85,6 +86,8 @@ Full flags below (or run any action bare to print its usage).
 | `read-canvas <Fid\|permalink\|--channel <ch>>` | canvas content as readable text |
 | `read-list <Fid\|permalink> [--limit N]` | Slack List rows as a markdown table, ids resolved to names and option labels |
 | `find-files [<name>] [--in <#ch>] [--from <@user>] [--type <t>] [--since <date\|7d>] [--limit N]` | find files by name, channel, owner, type or date; the name match is local (Slack has no file-name search), so an incomplete scan reports itself with `<more>` |
+| `directory users\|channels [--cursor <cursor>]` | one page of users or active public channels, including stable IDs |
+| `directory groups` | all user groups, including disabled groups, with member IDs |
 | `usergroup [<@handle\|name\|S-id>]` | list user groups, or expand one to members |
 | `workspaces` | list configured workspaces and the active one |
 
@@ -217,6 +220,21 @@ Act on the `action` attribute:
 
 Progress notes and token warnings go to **stderr** and can be ignored; set
 `SLACKER_SH_VERBOSE=1` if you want the cache-build chatter.
+
+### Read the workspace directory
+
+Use `slacker.sh directory users` for user IDs, names, titles, time zones,
+bot, guest and deactivation flags, and email addresses when permitted.
+Treat the result as private. `slacker.sh directory channels` lists active
+public channels with their member counts and purposes. Both commands
+request up to 200 records at a time. Continue with `--cursor` and the exact
+`next_cursor` from the `<directory>` element until it is empty, even on an
+empty page. Keep the same workspace and collection between calls.
+
+`slacker.sh directory groups` returns a single collection. Join each
+`<member id="…"/>` to a user by ID. A group's `deleted` attribute records
+its deactivation timestamp, or zero for an active group. Stop on errors
+or repeated cursors and keep the previous complete snapshot.
 
 ### Export a full history
 

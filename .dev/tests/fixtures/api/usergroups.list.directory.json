@@ -1,0 +1,4 @@
+{"ok":true,"usergroups":[
+  {"id":"S01","name":"Research & Support","handle":"support","description":"A < B","users":["U1","U2"],"user_count":2,"date_delete":0},
+  {"id":"S02","name":"Retired","handle":"old","date_delete":1700000000,"user_count":0}
+]}

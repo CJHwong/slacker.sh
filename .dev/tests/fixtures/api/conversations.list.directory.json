@@ -1,0 +1,5 @@
+{"ok":true,"channels":[
+  {"id":"C1","name":"general","purpose":{"value":"News & updates"},"num_members":7},
+  {"id":"C2","name":"closed","is_archived":true},
+  {"id":"G3","name":"restricted","is_private":true}
+],"response_metadata":{"next_cursor":"CPAGE2"}}
