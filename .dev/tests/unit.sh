@@ -110,8 +110,8 @@ three"
     "{user:\"U1\",ts:\"1.0\",text:\"\",blocks:[{type:\"rich_text\",elements:[{type:\"rich_text_section\",elements:[{type:\"text\",text:\"x\",style:\"bold\"}]}]}]} | render_msg($U;{};{};\"\")" \
     'x'
   wantfx "block meta: action buttons with action_id" \
-    "{user:\"U1\",ts:\"1.0\",text:\"\",blocks:[{type:\"actions\",elements:[{type:\"button\",action_id:\"cotf-sugg:0\",text:{type:\"plain_text\",text:\"Retry\"}},{type:\"button\",action_id:\"cotf-sugg:1\",text:{type:\"plain_text\",text:\"Skip\"}}]}]} | render_msg($U;{};{};\"\")" \
-    '<button action_id="cotf-sugg:0" label="Retry"/>'
+    "{user:\"U1\",ts:\"1.0\",text:\"\",blocks:[{type:\"actions\",elements:[{type:\"button\",action_id:\"example-sugg:0\",text:{type:\"plain_text\",text:\"Retry\"}},{type:\"button\",action_id:\"example-sugg:1\",text:{type:\"plain_text\",text:\"Skip\"}}]}]} | render_msg($U;{};{};\"\")" \
+    '<button action_id="example-sugg:0" label="Retry"/>'
   wantfx "block meta: retired card context (tapped state)" \
     "{user:\"U1\",ts:\"1.0\",text:\"\",blocks:[{type:\"context\",elements:[{type:\"mrkdwn\",text:\"✓ Discard the code changes?\"}]}]} | render_msg($U;{};{};\"\")" \
     '<context text="✓ Discard the code changes?"/>'
@@ -122,8 +122,8 @@ three"
     "{user:\"U1\",ts:\"1.0\",text:\"\",blocks:[{type:\"input\",label:{text:\"Jira key\"},element:{placeholder:{text:\"ACE-123\"},type:\"plain_text_input\"}}]} | render_msg($U;{};{};\"\")" \
     '<input label="Jira key" placeholder="ACE-123"'
   wantfx "block meta: reply inlines buttons too" \
-    "{user:\"U1\",ts:\"1.0\",text:\"\",blocks:[{type:\"actions\",elements:[{type:\"button\",action_id:\"cotf-sugg:0\",text:{type:\"plain_text\",text:\"Go\"}}]}]} | render_reply($U;{};\"\")" \
-    '<button action_id="cotf-sugg:0" label="Go"'
+    "{user:\"U1\",ts:\"1.0\",text:\"\",blocks:[{type:\"actions\",elements:[{type:\"button\",action_id:\"example-sugg:0\",text:{type:\"plain_text\",text:\"Go\"}}]}]} | render_reply($U;{};\"\")" \
+    '<button action_id="example-sugg:0" label="Go"'
 
   # Slack stores a markdown table as a table block (rows of rich_text cells,
   # column_settings alignment); its .text fallback drops the table. The reader

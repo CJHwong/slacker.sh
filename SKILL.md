@@ -29,12 +29,9 @@ are shown, and a full thread is one more call away.
 slacker.sh whois @yourname     # smoke test (your own Slack handle) -> a <user> record
 ```
 
-Prefer the bare name everywhere, including after a failure. A sandbox may
-route it through a trusted helper that holds the Slack token. With COTF's
-command broker active, this version also forwards direct script calls to the
-same helper before loading `.env`. The operator selects the workspace.
-Report any broker refusal and stop. Changing the path or calling the API
-directly can bypass the operator's policy in other environments.
+Call `slacker.sh` by name so the environment can select the installed
+executable. If a managed environment refuses a call, report the refusal
+and stop. Do not retry through another path or the raw Slack API.
 
 The script does also live in this skill's directory, next to this SKILL.md (with
 its `lib/` and `actions/`). That path is the recovery step for exactly one
@@ -481,12 +478,8 @@ spelling out:
   next to `slacker.sh` in this skill's directory:
   `echo 'SLACKER_SH_TOKEN=xoxp-…' > <this-skill-dir>/.env` (gitignored), or
   `export SLACKER_SH_TOKEN=xoxp-…`. Verify: `slacker.sh whois @yourname`.
-  In a sandbox, ask the operator to check the broker's configuration and
-  token before setting up credentials. Keep tokens outside the worker.
-- **`code="broker_unavailable"`** — the installed COTF helper is missing,
-  the session is incomplete, or the call conflicts with broker routing.
-  Report this to the operator. A policy refusal from the helper may arrive
-  as a plain-text sandbox error.
+  In a managed environment, ask the operator to check the configured
+  workspace and credentials before creating a new token.
 - **`code="unknown_workspace"`** — `SLACKER_SH_WORKSPACE` names a workspace
   whose token isn't defined (a typo, or the token was removed from `.env`).
   The `<next>` names the missing `SLACKER_SH_TOKEN_<name>` var: unset
