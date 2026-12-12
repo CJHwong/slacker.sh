@@ -29,16 +29,12 @@ are shown, and a full thread is one more call away.
 slacker.sh whois @yourname     # smoke test (your own Slack handle) -> a <user> record
 ```
 
-Prefer the bare name wherever it resolves. A sandboxed harness brokers a
-credentialed CLI by its PATH name and runs it outside the sandbox with your
-token; reaching the same script by its install path runs it *inside*, where the
-sandbox denies its `.env` and every command comes back `no_token`.
-
-Use the bare name for every call, including the calls after a failure. A
-refusal naming an allowlist is the operator's decision about what this agent may
-do, not an obstacle to route around: reaching the same script by its install
-path runs it unbrokered, which turns a refused action into one nobody sanctioned
-and loses the token besides. Report the refusal instead.
+Prefer the bare name everywhere, including after a failure. A sandbox may
+route it through a trusted helper that holds the Slack token. With COTF's
+command broker active, this version also forwards direct script calls to the
+same helper before loading `.env`. The operator selects the workspace.
+Report any broker refusal and stop. Changing the path or calling the API
+directly can bypass the operator's policy in other environments.
 
 The script does also live in this skill's directory, next to this SKILL.md (with
 its `lib/` and `actions/`). That path is the recovery step for exactly one
@@ -485,14 +481,12 @@ spelling out:
   next to `slacker.sh` in this skill's directory:
   `echo 'SLACKER_SH_TOKEN=xoxp-…' > <this-skill-dir>/.env` (gitignored), or
   `export SLACKER_SH_TOKEN=xoxp-…`. Verify: `slacker.sh whois @yourname`.
-  Inside a sandboxed harness the same code can instead mean the token exists and
-  is unreadable: sandboxes deny `.env` files wholesale. The output looks the same
-  either way — `workspaces` reports `active=""` and lists nothing in both cases —
-  so ask the filesystem, not slacker.sh. Reading the `.env` beside the script
-  answers "Operation not permitted" when it is being hidden and "No such file"
-  when it was never written. For the first, the remedy is the harness's
-  brokered-command list plus calling `slacker.sh` by its PATH name; a second
-  token would not help.
+  In a sandbox, ask the operator to check the broker's configuration and
+  token before setting up credentials. Keep tokens outside the worker.
+- **`code="broker_unavailable"`** — the installed COTF helper is missing,
+  the session is incomplete, or the call conflicts with broker routing.
+  Report this to the operator. A policy refusal from the helper may arrive
+  as a plain-text sandbox error.
 - **`code="unknown_workspace"`** — `SLACKER_SH_WORKSPACE` names a workspace
   whose token isn't defined (a typo, or the token was removed from `.env`).
   The `<next>` names the missing `SLACKER_SH_TOKEN_<name>` var: unset

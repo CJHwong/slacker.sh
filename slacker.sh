@@ -16,6 +16,22 @@ fi
 
 set -euo pipefail
 
+# A helper can invoke the installed skill by absolute path, bypassing the
+# claude-on-the-fly PATH shim. Forward before reading any local credentials.
+# The broker's own child has neither COTF variable. Its workspace selection
+# belongs to the operator, so don't silently discard a caller's selector.
+if [ -n "${COTF_CMD_ENDPOINT:-}" ] || [ -n "${COTF_CMD_TOKEN:-}" ]; then
+  shim="${COTF_DATA_DIR:-${HOME:-}/.claude-on-the-fly}/shims/slacker.sh"
+  if [ -n "${COTF_CMD_ENDPOINT:-}" ] && [ -n "${COTF_CMD_TOKEN:-}" ] &&
+     [ -z "${SLACKER_SH_WORKSPACE:-}" ] && [ -z "${SLACKER_SH_FORWARDING:-}" ] &&
+     [[ -x "$shim" && ! "$shim" -ef "${BASH_SOURCE[0]}" ]]; then
+    export SLACKER_SH_FORWARDING=1
+    exec "$shim" "$@"
+  fi
+  echo '<error command="slacker.sh" code="broker_unavailable" action="stop"><message>Cannot route this call through the configured Slack broker.</message></error>'
+  exit 126
+fi
+
 # Resolve through symlinks so a `ln -s …/slacker.sh /usr/local/bin/slacker.sh`
 # install still finds lib/ and actions/ in the real repo (BASH_SOURCE would
 # otherwise point at the symlink's dir). readlink (no -f) keeps this portable.
