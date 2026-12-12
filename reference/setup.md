@@ -35,19 +35,19 @@ installs it to your workspace, and gets you that token.
 | Scope | Used by |
 |-------|---------|
 | `channels:history`, `groups:history`, `im:history`, `mpim:history` | read-channel, read-message (public / private / DM / group-DM) |
-| `channels:read`, `groups:read`, `im:read`, `mpim:read` | channel-info, channel/DM resolution, whois --channels |
+| `channels:read`, `groups:read`, `im:read`, `mpim:read` | channel-info, channel/DM resolution, whois --channels, directory channels (public only) |
 | `im:write` | send/read-channel to `@user` (opens individual DMs) |
 | `mpim:write` | send with `--with` (opens group DMs) |
 | `chat:write` | send, edit, delete, schedule |
-| `users:read` | name resolution everywhere, whois, channel-info |
-| `users:read.email` | whois by email, email -> user lookup |
+| `users:read` | name resolution everywhere, whois, channel-info, directory users |
+| `users:read.email` | whois by email, email -> user lookup, email in directory users |
 | `users.profile:write` | status |
 | `search:read` | search |
 | `files:read` | read-file, read-canvas |
 | `files:write` | send --file (upload) |
 | `reactions:write` | react |
 | `pins:read` / `pins:write` | channel-info (read) / pin (write) |
-| `usergroups:read` | usergroup |
+| `usergroups:read` | usergroup, directory groups |
 | `dnd:read` | whois (dnd status) |
 | `canvases:write` | create-canvas / edit-canvas |
 | `lists:write` | edit-list (read-list needs only `files:read`) |

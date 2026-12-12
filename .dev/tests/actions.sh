@@ -22,6 +22,9 @@ action_tests(){
   # shellcheck source=export.sh
   . "$ROOT/.dev/tests/export.sh"
   export_action_tests
+  # shellcheck source=directory.sh
+  . "$ROOT/.dev/tests/directory.sh"
+  directory_tests
   echo "== dispatcher =="
   stub_reset
   local out

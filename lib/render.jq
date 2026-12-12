@@ -489,3 +489,40 @@ def render_export_page($job; $users; $channels):
           + (if $kind=="history" then " next_before=\"" + attr($minimum) + "\"" else "" end) + "/>\n" else "" end)
       + "</channel>"
   end;
+
+# One directory collection per page. Preserve stable identifiers for joins
+# and limit each row to the documented fields, even if profiles contain more.
+def render_directory($kind; $cursor):
+  def field($key; $v): " " + $key + "=\"" + attr($v) + "\"";
+  def identifier: type == "string" and length > 0;
+  def user:
+    "  <user" + field("id"; .id) + field("name"; .name)
+    + field("real_name"; .profile.real_name // .real_name // .name)
+    + field("email"; .profile.email) + field("title"; .profile.title)
+    + field("tz"; .tz) + field("deleted"; .deleted // false)
+    + field("bot"; .is_bot // false)
+    + field("guest"; (.is_restricted or .is_ultra_restricted)) + "/>";
+  def channel:
+    "  <channel" + field("id"; .id) + field("name"; .name)
+    + field("members"; .num_members) + field("purpose"; .purpose.value) + "/>";
+  def group:
+    if ((.users // []) | type != "array" or any(.[]; identifier | not))
+       or (.users == null and ((.user_count // 0) | tonumber) > 0 and ((.date_delete // 0) | tonumber) == 0)
+    then error("invalid group members") else
+    "  <group" + field("id"; .id) + field("handle"; .handle) + field("name"; .name)
+    + field("description"; .description) + field("deleted"; .date_delete // 0)
+    + field("count"; .user_count // ((.users // []) | length)) + ">"
+    + ([.users[]? | "<member" + field("id"; .) + "/>"] | join("")) + "</group>" end;
+  (if $kind == "users" then .members elif $kind == "groups" then .usergroups else .channels end) as $rows
+  | (.response_metadata.next_cursor // "") as $next
+  | if .ok != true or ($rows | type != "array")
+       or ($rows | any(.[]; (.id | identifier | not)))
+       or ($next | type != "string") or ($next != "" and ($next == $cursor or $kind == "groups"))
+       or (.has_more == true and $next == "")
+    then error("invalid directory page") else
+    (if $kind == "channels" then $rows | map(select(.is_archived or .is_private or .is_im or .is_mpim | not)) else $rows end) as $items
+    | "<directory" + field("kind"; $kind) + field("count"; $items | length)
+      + field("next_cursor"; $next) + ">\n"
+      + ([$items[] | if $kind == "users" then user elif $kind == "groups" then group else channel end] | join("\n"))
+      + (if $next != "" then "\n  <more note=\"Continue with --cursor and next_cursor\"/>" else "" end)
+      + "\n</directory>" end;
