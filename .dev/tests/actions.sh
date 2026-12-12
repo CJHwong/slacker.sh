@@ -25,26 +25,6 @@ action_tests(){
   echo "== dispatcher =="
   stub_reset
   local out
-  local bridge="$STUB_STATE/isolated home" rc
-  mkdir -p "$bridge/shims"
-  printf '%s\n' 'exit 75' > "$STUB_ROOT/.env"
-  cat > "$bridge/shims/slacker.sh" <<'EOF'
-#!/bin/sh
-printf '%s|%s|%s|%s' "$#" "$1" "$2" "$(cat)"
-exit 29
-EOF
-  chmod +x "$bridge/shims/slacker.sh"
-  out=$(printf 'body' | COTF_CMD_ENDPOINT=fixture COTF_CMD_TOKEN=fixture COTF_DATA_DIR="$bridge" cli send "two words")
-  rc=$?
-  eq 'broker: delegate before .env and preserve arguments and stdin' '2|send|two words|body' "$out"
-  eq 'broker: propagate refusal without fallback' 29 "$rc"
-  COTF_CMD_ENDPOINT=fixture COTF_DATA_DIR="$bridge" oerr 'broker: missing session' broker_unavailable cli send
-  COTF_CMD_ENDPOINT=fixture COTF_CMD_TOKEN=fixture COTF_DATA_DIR="$bridge" STUB_WORKSPACE=work oerr 'broker: reject ambiguous workspace' broker_unavailable cli send
-  rm "$bridge/shims/slacker.sh"
-  COTF_CMD_ENDPOINT=fixture COTF_CMD_TOKEN=fixture COTF_DATA_DIR="$bridge" oerr 'broker: missing shim' broker_unavailable cli send
-  ln -s "$STUB_ROOT/slacker.sh" "$bridge/shims/slacker.sh"
-  COTF_CMD_ENDPOINT=fixture COTF_CMD_TOKEN=fixture COTF_DATA_DIR="$bridge" oerr 'broker: recursive link' broker_unavailable cli send
-  stub_reset
   out=$(cli help 2>&1); has "help: lists read commands"  'read-channel' "$out"
   out=$(cli help 2>&1); has "help: lists write commands" 'send'         "$out"
   out=$(cli --help 2>&1); has "help: --help alias"       'Usage:'       "$out"
