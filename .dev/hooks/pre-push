@@ -1,0 +1,28 @@
+#!/bin/bash
+# The macOS half of CI, run before each push. CI's required macOS jobs wait on
+# hosted runners that are often unavailable, so branch protection requires the
+# macos-local status this hook posts instead. Turn it on once per clone:
+#   git config core.hooksPath .dev/hooks
+# Git passes the remote name and URL, then one line per pushed ref on stdin.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+remote_url="$2"
+pushed=""
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+    # A deleted branch arrives as an all-zero sha and needs no check.
+    [ "$local_sha" = 0000000000000000000000000000000000000000 ] && continue
+    if [ -z "$pushed" ]; then pushed="$local_sha"; else pushed="multiple"; fi
+    : "$local_ref"
+done
+[ -n "$pushed" ] || exit 0
+# Several refs in one push get the check, but no status: one status names one commit.
+[ "$pushed" = multiple ] && pushed=""
+
+modern_bash="$(command -v /opt/homebrew/bin/bash || command -v /usr/local/bin/bash || true)"
+if [ -z "$modern_bash" ]; then
+    echo "pre-push: install a current bash (brew install bash) to run the bash 5 suite." >&2
+    exit 1
+fi
+PRE_COMMIT_TO_REF="$pushed" PRE_COMMIT_REMOTE_URL="$remote_url" \
+    bash .dev/local-check.sh macos-local bash .dev/tests/both-shells.sh "$modern_bash"

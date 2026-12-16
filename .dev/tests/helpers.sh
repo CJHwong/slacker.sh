@@ -9,6 +9,10 @@
 set -uo pipefail
 [ -n "${SLACKER_TEST_HELPERS:-}" ] && return 0
 SLACKER_TEST_HELPERS=1
+# In-process lib calls send <error> to fd 3 when it is open, and to stdout when
+# it is closed. The tests read stdout, so an fd 3 inherited from the caller (git
+# hands one to a pre-push hook) would swallow the errors they check.
+exec 3>&-
 
 # .dev/tests/ sits two levels under the repo root, which IS the skill.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; export SLACKER_ROOT="$ROOT"

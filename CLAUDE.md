@@ -15,8 +15,17 @@ links decoded, threads sized, timestamps humanized). The repo root *is* the skil
 
 - **Stack is bash + jq + curl only.** No new dependencies and no test frameworks;
   the suite is a hand-rolled reporter. `xmllint` is optional and test-only.
+- **The macOS checks run on your Mac, before each push.** Hosted macOS runners are
+  often unavailable, so branch protection requires the `macos-local` status, not the
+  two hosted macOS jobs. Turn the hook on once per clone with
+  `git config core.hooksPath .dev/hooks`. `.dev/hooks/pre-push` runs
+  `.dev/tests/both-shells.sh`: the offline suite under `/bin/bash` 3.2 and
+  Homebrew bash 5 at once. If both pass,
+  `.dev/local-check.sh` posts `macos-local` for the pushed commit. A dirty tree, a
+  push of a commit other than HEAD, or a push of several refs posts nothing. The
+  poster logs to `.git/local-check.log`. A push that skips the hook cannot merge.
 - **Keep it green before done:**
-  - `shellcheck -x slacker.sh lib/*.sh actions/*.sh install.sh .dev/tests/*.sh`
+  - `shellcheck -x slacker.sh lib/*.sh actions/*.sh install.sh .dev/tests/*.sh .dev/local-check.sh .dev/hooks/pre-push`
     plus `shellcheck -s sh .dev/tests/stub/curl` (the stub is POSIX sh, not bash)
   - `SLACKER_SKIP_LIVE=1 ./.dev/tests/run.sh` (offline; add a token for the live pass)
   - `SLACKER_SKIP_LIVE=1 /bin/bash ./.dev/tests/run.sh` — **also run it under bash
