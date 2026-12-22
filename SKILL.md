@@ -96,13 +96,13 @@ Full flags below (or run any action bare to print its usage).
 
 | Command | What it does |
 |---|---|
-| `send <#ch\|@user> [--] <text> [--thread <link>] [--broadcast] [--no-unfurl] [--mrkdwn] [--file <path>]… [--with <@user>]…` | post a message; --with starts/resumes a group DM |
-| `edit <permalink\|--channel/--ts> <text> [--mrkdwn]` | edit your own message |
+| `send <#ch\|@user> [--] <text> [--thread <link>] [--broadcast] [--no-unfurl] [--mrkdwn] [--plain-at] [--file <path>]… [--with <@user>]…` | post a message; --with starts/resumes a group DM |
+| `edit <permalink\|--channel/--ts> <text> [--mrkdwn] [--plain-at]` | edit your own message |
 | `delete <permalink\|--channel/--ts>` | delete your own message |
 | `react <permalink\|--channel/--ts> <emoji> [--remove]` | add/remove a reaction |
 | `pin <permalink\|--channel/--ts> [--remove]` | pin/unpin a message |
 | `status <text> [--emoji <name>] [--expires <when>]` \| `status --clear` | set or clear your own profile status (100 characters max) |
-| `schedule <#ch\|@user> <text> --at <when> \| --list \| --cancel <id> --channel <ch>` | scheduled messages (`when`: epoch, `YYYY-MM-DD HH:MM` in local time, the same with `Z` or `+08:00` at the end, or `+30m`) |
+| `schedule <#ch\|@user> <text> --at <when> [--plain-at] \| --list \| --cancel <id> --channel <ch>` | scheduled messages (`when`: epoch, `YYYY-MM-DD HH:MM` in local time, the same with `Z` or `+08:00` at the end, or `+30m`) |
 | `create-canvas <#ch\|id> --title <title> [--markdown-file <path>]` | create a channel canvas; the body goes in the same call, so there is no half-made canvas |
 | `edit-canvas <canvas-id\|permalink> --markdown-file <path> [--append]` | replace a canvas's whole content, or append with `--append` |
 | `delete-canvas <canvas-id\|permalink>` | delete a canvas permanently. There is no undo |
@@ -138,7 +138,9 @@ slacker.sh send '#general' 'Hi <@U03ABC>, the build is green.'
 Check the final text before every `send`, `edit` and `schedule`:
 
 1. Find each `@` in it. If it is meant to notify someone, replace it with the
-   form above. Leave emails and names that need no notification as they are.
+   form above. Leave emails, package names and handles of another site as they
+   are. If `whois` does not find a name in text the user gave you, send it as it
+   is and say so in your reply.
 2. Take each id from a lookup in this session. Do not guess: Slack accepts an id
    that does not exist. If `whois` reports an ambiguous name, ask the user.
 3. Keep the mention out of backticks and code fences, where it stays plain text.
@@ -148,6 +150,14 @@ Do this check before you send, because a read cannot do it afterwards: reads sho
 both `<@U03ABC>` and a plain `@Alice Lee` as `@Alice Lee`. For the same reason,
 text copied from a read has lost its mentions. Put the ids back before you `send`
 or `edit` it.
+
+`send`, `edit` and `schedule` also refuse a plain `@Name` that is exactly the name
+or handle of a person or a group, a bare `@U…` id, or `@here`
+(`code="plain_mention"`). Nothing is posted. The `<next>` gives the form for each
+one: check that it is the person meant, then run the command again. Add
+`--plain-at` only when nobody should be notified, such as in text about a handle.
+Do not add it only to get past the error. The check does not see a first name
+alone (`@Bob` for Bob Tan), so your own check still counts.
 
 If a message went out with a plain `@Name`, do not count on `edit` to notify the
 person: that is not verified. Tell the user, and offer a new reply that carries

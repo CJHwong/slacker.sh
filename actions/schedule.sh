@@ -1,14 +1,14 @@
 # shellcheck shell=bash
 # help: write | schedule a message, list, or cancel
 # actions/schedule.sh — schedule a message, list scheduled, or cancel one.
-#   slacker.sh schedule <#ch|@user> "text" --at <when> [--mrkdwn]
+#   slacker.sh schedule <#ch|@user> "text" --at <when> [--mrkdwn] [--plain-at]
 #   slacker.sh schedule --list [<#ch|@user>]
 #   slacker.sh schedule --cancel <scheduled_id> --channel <#ch>
 # <when>: epoch | "YYYY-MM-DD HH:MM" | +30m/+2h/+1d.
 # Composes chat.scheduleMessage / scheduledMessages.list / deleteScheduledMessage.
 
 slacker_schedule() {
-  local target="" text="" at="" mode="create" raw_mrkdwn="" cancel_id="" chan="" endopts=""
+  local target="" text="" at="" mode="create" raw_mrkdwn="" cancel_id="" chan="" plain_at="" endopts=""
   while [ $# -gt 0 ]; do
     if [ -z "$endopts" ]; then
       case "$1" in
@@ -18,6 +18,7 @@ slacker_schedule() {
         --cancel)  slacker_flag_value "$1" "$#" || return 1; mode="cancel"; cancel_id="$2"; shift 2; continue ;;
         --channel) slacker_flag_value "$1" "$#" || return 1; chan="$2"; shift 2; continue ;;
         --mrkdwn)  raw_mrkdwn="true"; shift; continue ;;
+        --plain-at) plain_at="true"; shift; continue ;;
         -*)        echo "schedule: unknown flag $1 (use -- before text that starts with a dash)" >&2; return 1 ;;
       esac
     fi
@@ -63,9 +64,10 @@ slacker_schedule() {
       ;;
     create)
       if [ -z "$target" ] || [ -z "$text" ] || [ -z "$at" ]; then
-        echo "usage: slacker.sh schedule <#ch|@user> \"text\" --at <epoch|'YYYY-MM-DD HH:MM'|+30m> [--mrkdwn]" >&2; return 1
+        echo "usage: slacker.sh schedule <#ch|@user> \"text\" --at <epoch|'YYYY-MM-DD HH:MM'|+30m> [--mrkdwn] [--plain-at]" >&2; return 1
       fi
       local cid post_at resp sid pa
+      slacker_check_mentions "$text" "$raw_mrkdwn" "$plain_at" || return 1
       cid=$(slacker_resolve_target "$target" "$channels_file") || return 1
       post_at=$(slacker_when_epoch "$at") || return 1
       slacker_body_args "$text" "$raw_mrkdwn"

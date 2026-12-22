@@ -407,6 +407,42 @@ slacker_canvas_id_from() {
   printf '%s' "$1" | LC_ALL=C grep -oE 'F[A-Z0-9]{6,}' | head -1 || true
 }
 
+# slacker_plain_mentions <text> <raw flag> <users.json> <users_extra.json> <groups.json>
+# The "@Name" text that Slack would post without notifying anyone. See mentions.jq.
+slacker_plain_mentions() {
+  jq -cn -L "$SLACKER_ROOT/lib" 'include "mentions";
+    $text | plain_mentions(($base[0] // {}) + ($extra[0] // {}); $groups[0].usergroups // []; $raw != "")
+  ' --arg text "$1" --arg raw "$2" --slurpfile base "$3" --slurpfile extra "$4" --slurpfile groups "$5"
+}
+
+# slacker_check_mentions <text> <raw flag> <plain-at flag>: refuse a body whose "@Name" was
+# meant to notify someone and would not. Call it before the first write. It reports
+# only an exact name, and a failed lookup lets the text through: this check must
+# not be a new reason for a good message to fail.
+slacker_check_mentions() {
+  local text="$1" raw="$2" users_file extra groups_file=/dev/null found list fixes
+  [ -z "$3" ] || return 0
+  case "$text" in *@*) ;; *) return 0 ;; esac
+  users_file=$(slacker_users_cache 2>/dev/null 3>/dev/null) || users_file=/dev/null
+  extra="$SLACKER_CACHE_DIR/users_extra.json"
+  [ -f "$extra" ] || extra=/dev/null
+  found=$(slacker_plain_mentions "$text" "$raw" "$users_file" "$extra" "$groups_file" 2>/dev/null) || return 0
+  # Groups have no cache, so ask Slack only when a name is still unknown.
+  if [ "$(printf '%s' "$found" | jq -r '.unknown')" != 0 ]; then
+    groups_file=$(mktemp "${TMPDIR:-/tmp}/slacker_groups.XXXXXX")
+    if slacker_api usergroups.list >"$groups_file" 2>/dev/null 3>/dev/null; then
+      found=$(slacker_plain_mentions "$text" "$raw" "$users_file" "$extra" "$groups_file" 2>/dev/null) || return 0
+    fi
+  fi
+  list=$(printf '%s' "$found" | jq -r '.found | map("@" + .text) | join(", ")')
+  [ -n "$list" ] || return 0
+  fixes=$(printf '%s' "$found" | jq -r -L "$SLACKER_ROOT/lib" 'include "mentions"; .found | map(mention_fix) | join("; ")')
+  slacker_error plain_mention recover \
+    "nothing was sent: Slack posts $list as plain text, so nobody is notified." \
+    "Write each mention in the form that notifies: $fixes. Check that each one is the person meant. If nobody should be notified, keep the text and add --plain-at."
+  return 1
+}
+
 # Raw-mrkdwn flag ($1 non-empty) -> the chat field name. Keeps send/edit/schedule
 # consistent: standard Markdown via markdown_text by default, raw via --mrkdwn.
 slacker_text_field() { if [ -n "$1" ]; then printf 'text'; else printf 'markdown_text'; fi; }

@@ -51,6 +51,10 @@ files, shows thread sizes, humanizes timestamps, and emits one XML document.
 - **Message text is Markdown by default**, sent via Slack's `markdown_text` so
   Slack renders it server-side to rich_text (works even when markup hugs CJK).
   `--mrkdwn` opts into raw Slack mrkdwn. slacker never rewrites the user's text.
+  It refuses a plain `@Name` that names a real person, group or `@here`
+  (`plain_mention`, lib/mentions.jq), because Slack posts that without notifying
+  anyone. Only an exact name counts, a failed lookup lets the text through, and
+  `--plain-at` turns the check off for one call.
 - **Naming:** everything is prefixed `slacker_sh` / `SLACKER_SH_`.
 - **Bloat discipline:** each action fetches exactly what serves its one intention,
   and never truncates silently — it emits a `more` marker when a cap is hit.

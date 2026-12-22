@@ -19,7 +19,7 @@ slacker_thread_ts() {
 }
 
 slacker_send() {
-  local channel="" text="" thread="" broadcast="" thread_ts="" no_unfurl="" raw_mrkdwn="" endopts=""
+  local channel="" text="" thread="" broadcast="" thread_ts="" no_unfurl="" raw_mrkdwn="" plain_at="" endopts=""
   local files=() with_users=()
   export SLACKER_SH_PARTIAL_NOTE=""
   SLACKER_SH_DM_CHANNEL="" SLACKER_SH_DM_AUDIENCE=null SLACKER_SH_DM_TYPE=""
@@ -32,6 +32,7 @@ slacker_send() {
         --broadcast)  broadcast="true"; shift; continue ;;
         --no-unfurl)  no_unfurl="true"; shift; continue ;;
         --mrkdwn)     raw_mrkdwn="true"; shift; continue ;;
+        --plain-at)   plain_at="true"; shift; continue ;;
         --file)       slacker_flag_value "$1" "$#" || return 1; files+=("$2"); shift 2; continue ;;
         -*)           echo "send: unknown flag $1 (use -- before text that starts with a dash)" >&2; return 1 ;;
       esac
@@ -42,9 +43,10 @@ slacker_send() {
     shift
   done
   if [ -z "$channel" ] || { [ -z "$text" ] && [ ${#files[@]} -eq 0 ]; }; then
-    echo "usage: slacker.sh send <#ch|@user|id> <text> [--thread <permalink|ts>] [--broadcast] [--no-unfurl] [--mrkdwn] [--file <path>]... [--with <@user|id|email>]..." >&2
+    echo "usage: slacker.sh send <#ch|@user|id> <text> [--thread <permalink|ts>] [--broadcast] [--no-unfurl] [--mrkdwn] [--plain-at] [--file <path>]... [--with <@user|id|email>]..." >&2
     echo "  text is standard Markdown by default (**bold**, [label](url), - lists); Slack renders it." >&2
     echo "  --mrkdwn: treat text as raw Slack mrkdwn (*bold*, <url|label>) instead." >&2
+    echo "  a plain @Name notifies nobody: write <@Uxxxx>, or pass --plain-at to send it as text." >&2
     echo "  note: --file captions are raw Slack mrkdwn only (Slack's upload API ignores markdown_text)." >&2
     return 1
   fi
@@ -60,6 +62,11 @@ slacker_send() {
       fi
     done
   fi
+
+  # A caption that goes out with the upload is raw mrkdwn, whatever the flag says.
+  local text_is_raw="$raw_mrkdwn"
+  if [ "${#files[@]}" -gt 0 ] && [ -n "$thread" ]; then text_is_raw="true"; fi
+  slacker_check_mentions "$text" "$text_is_raw" "$plain_at" || return 1
 
   local channels_file chan_id uploads
   if [ "${#with_users[@]}" -gt 0 ]; then
