@@ -126,6 +126,9 @@ All use the single user token. `search` is the only one impossible without it.
   [--file …] [--with @user]…` — resolve target (opens a DM for `@user`/email); `chat.postMessage`
   with `markdown_text` + `chat.getPermalink`. `--file` uploads via
   `files.getUploadURLExternal` → PUT bytes → `files.completeUploadExternal`.
+  Every path is checked first and the bytes go up before the caption is posted, so
+  a bad file posts nothing. If only the final share fails, the error says that the
+  caption is out.
   `--with` composes group opening into send: identify the caller with `auth.test`,
   resolve and deduplicate the entire audience, open/resume the exact member set,
   and verify members before posting. It accepts 1–8 other IDs after deduplication,

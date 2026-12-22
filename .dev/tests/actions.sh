@@ -185,6 +185,22 @@ action_tests(){
   local upf; upf=$(mktemp "${TMPDIR:-/tmp}/slacker_up.XXXXXX"); printf 'bytes\n' > "$upf"
   STUB_FAIL='upload/v1' oerr "send: byte upload failure -> upload_failed" upload_failed \
        cli send '#general' --file "$upf"
+  # Regression: the caption went out first, so a file that then failed left it
+  # posted under a plain failure, and the retry posted it again.
+  stub_reset
+  STUB_STATUS='ABC=500' oerr "send: an HTTP error on the bytes is a failure" upload_failed \
+       cli send '#general' 'the caption' --file "$upf"
+  unsent "send: a failed upload posts no caption" chat.postMessage
+  stub_reset
+  oerr "send: a missing second file" file_not_found \
+       cli send '#general' 'the caption' --file "$upf" --file /nonexistent/path.txt
+  if [ ! -s "$STUB_STATE/calls.log" ]; then ok "send: a missing file makes no API calls"
+  else no "send: a missing file makes no API calls" "curl was invoked"; fi
+  stub_reset
+  out=$(STUB_VARIANT=share-denied cli send '#general' 'the caption' --file "$upf" 2>/dev/null); rc=$?
+  eq    "send: a failed share fails" 1 "$rc"
+  want  "send: a failed share says the caption is out" "$out" 'already posted (ts 1700000100.000100)'
+  calls "send: the caption was posted once" 1 chat.postMessage
   stub_reset
   # With a signature configured, a file caption carries it appended as mrkdwn
   # (the upload API has no blocks parameter).
@@ -642,7 +658,13 @@ action_tests(){
   stub_reset
   xml "read-file: id extracted from a permalink" '<file' read-file 'https://x.slack.com/files/U1/F0900PLAN/plan.md'
   stub_reset
-  xml "read-file: external file has no url_private" 'no url_private' read-file F0600EXTR
+  # Regression: this <error> came back with exit status 0.
+  out=$(cli read-file F0600EXTR 2>/dev/null); rc=$?
+  eq   "read-file: external file without a download fails" 1 "$rc"
+  want "read-file: external file has no url_private" "$out" 'no url_private'
+  stub_reset
+  # Regression: a slash in the name pointed into a cache folder that does not exist.
+  xml "read-file: a slash in the name is saved as _" 'F0C00SLSH-before_after.png' read-file F0C00SLSH
   stub_reset
   xml "read-file: html reduced to text"      'Runbook'    read-file F0500HTML
   stub_reset
@@ -1025,6 +1047,19 @@ action_tests(){
   stub_reset
   xml  "edit: default uses markdown_text" '<edited' edit "$SLACKER_T_LINK" '**bold**'
   sent "edit: default sends markdown_text=" 'markdown_text=**bold**'
+  stub_reset
+  # Regression: every word that starts with http replaced the target link.
+  xml  "edit: a second link is text" '<edited' \
+       edit "$SLACKER_T_LINK" 'https://x.slack.com/archives/C200/p1700000400000100'
+  sent "edit: the first link is the target" 'ts=1700000300.000100'
+  sent "edit: the second link is the body" 'markdown_text=https://x.slack.com/archives/C200/p1700000400000100'
+  stub_reset
+  xml  "edit: a link is text after --channel/--ts" '<edited' \
+       edit --channel '#general' --ts 1700000300.000100 'https://example.com/notes'
+  sent "edit: the link reaches the API" 'markdown_text=https://example.com/notes'
+  stub_reset
+  xml  "edit: text may start with a link" '<edited' edit "$SLACKER_T_LINK" 'https://example.com/a is up'
+  sent "edit: the whole text is kept" 'markdown_text=https://example.com/a is up'
   stub_reset
   # Regression: edit used to send a bare text field, and chat.update replaces the
   # message, so the signature footer the send wrote was dropped. Signed edits must
