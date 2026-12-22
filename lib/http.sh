@@ -324,11 +324,12 @@ slacker_fetch_paginated() {
   rm -f "$tmp"
 }
 
-# slacker_fetch_replies <channel> <ts> [cap]
-# Pulls a thread (parent + replies) following the cursor up to `cap` messages.
+# slacker_fetch_replies <channel> <ts> [cap] [until-ts]
+# Pulls a thread (parent + replies) following the cursor up to `cap` messages, and
+# past the cap until the message `until-ts` has been read.
 # Returns {messages:[...], truncated:bool}; truncated=true means more remain.
 slacker_fetch_replies() {
-  local channel="$1" ts="$2" cap="${3:-200}"
+  local channel="$1" ts="$2" cap="${3:-200}" until_ts="${4:-}"
   local cursor="" body got=0 truncated=false tmp
   tmp=$(mktemp "${TMPDIR:-/tmp}/slacker_rep.XXXXXX")
   while :; do
@@ -341,7 +342,10 @@ slacker_fetch_replies() {
     got=$(grep -c . "$tmp" 2>/dev/null || printf 0)
     cursor=$(printf '%s' "$body" | jq -r '.response_metadata.next_cursor // ""')
     if [ "$(printf '%s' "$body" | jq -r '.has_more')" = "true" ] && [ -n "$cursor" ]; then
-      [ "$got" -ge "$cap" ] && { truncated=true; break; }
+      if [ "$got" -ge "$cap" ] && { [ -z "$until_ts" ] \
+        || jq -es --arg t "$until_ts" 'any(.[]; .ts == $t)' "$tmp" >/dev/null; }; then
+        truncated=true; break
+      fi
     else
       break
     fi

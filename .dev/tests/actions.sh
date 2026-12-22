@@ -443,6 +443,42 @@ action_tests(){
       read-message "https://x.slack.com/archives/C100/p1700000310000100?thread_ts=1700000300.000100" --no-thread
   sent "read-message: reply lookup uses conversations.replies" 'conversations.replies'
 
+  # Regression: the linked reply was looked up in the first page only, and a reply
+  # that was not there was replaced by the thread root, with exit status 0.
+  local late_link='https://x.slack.com/archives/C100/p1700000320000100?thread_ts=1700000300.000100'
+  stub_reset
+  out=$(SLACKER_REPLY_CAP=1 cli read-message "$late_link" 2>/dev/null)
+  want "read-message: a reply past the cap is still the target" "$out" 'ts="1700000320.000100" target="true"'
+  stub_reset
+  xml   "read-message: --no-thread finds a reply on page two" 'external chiming in' \
+        read-message "$late_link" --no-thread
+  calls "read-message: it read both pages" 2 conversations.replies
+  stub_reset
+  out=$(SLACKER_REPLY_CAP=1 cli read-message "$SLACKER_T_LINK?thread_ts=1700000300.000100" 2>/dev/null)
+  want  "read-message: a target within the cap keeps the cap" "$out" '<more'
+  calls "read-message: and reads no second page" 1 conversations.replies
+  stub_reset
+  out=$(cli read-message 'https://x.slack.com/archives/C100/p1700000315000100?thread_ts=1700000300.000100' 2>/dev/null); rc=$?
+  eq    "read-message: a deleted reply fails" 1 "$rc"
+  want  "read-message: a deleted reply is reported" "$out" 'code="message_not_found" action="escalate"'
+  hasnt "read-message: the root does not stand in for it" 'deploy is green' "$out"
+
+  # Regression: the message went through argv, so one with very large blocks died
+  # with "Argument list too long" and an empty stdout.
+  stub_reset
+  local flag bigdir="$STUB_STATE/fixtures"
+  local biglink='https://x.slack.com/archives/C100/p1700000310000100?thread_ts=1700000300.000100'
+  cp -R "$SLACKER_STUB_DIR" "$bigdir"
+  jq -cn '{ok:true,has_more:false,messages:[
+    {user:"U1",ts:"1700000300.000100",text:"root",thread_ts:"1700000300.000100"},
+    {user:"U1",ts:"1700000310.000100",text:("x" * 1200000),thread_ts:"1700000300.000100"}]}' \
+    > "$bigdir/api/conversations.replies.big.json"
+  for flag in '' --no-thread; do
+    out=$(STUB_VARIANT=big SLACKER_STUB_DIR="$bigdir" cli read-message "$biglink" ${flag:+"$flag"} 2>/dev/null); rc=$?
+    eq "read-message: a very large message renders ${flag:-with its thread}" "0 yes" \
+       "$rc $([ "${#out}" -gt 1200000 ] && echo yes)"
+  done
+
   # A reply can be absent from channel history even though its thread is readable.
   # Recover with the already-known root, keeping the reply as the target.
   local reply_link='https://x.slack.com/archives/C100/p1700000310000100' read_rc
