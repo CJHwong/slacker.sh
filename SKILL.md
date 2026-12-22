@@ -220,7 +220,8 @@ Act on the `action` attribute:
 
 `code="write_uncertain"` means that Slack gave no clear answer to a write, so the
 change may already be there. Read the target first. Run the command again only if
-the change is missing.
+the change is missing. `code="interrupted"` means the same for a write that a signal
+stopped.
 
 Progress notes and token warnings go to **stderr** and can be ignored; set
 `SLACKER_SH_VERBOSE=1` if you want the cache-build chatter.

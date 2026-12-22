@@ -293,7 +293,12 @@ installed from `slack-manifest.json`, all scopes are granted.
 - **Cross-platform**: portable stat (`slacker_mtime`/`slacker_fsize`) and date
   (`slacker_parse_when`) try BSD then GNU — macOS and Linux.
 - **Dependency check** (jq/curl) at startup; **temp cleanup** via a run-scoped
-  `TMPDIR` removed on EXIT/INT/TERM.
+  `TMPDIR` removed on exit.
+- **A signal stops the command at once.** Bash runs a trap only after its foreground
+  child ends, so a stuck request used to outlive a `kill`, and the action then went
+  on to its next step. The dispatcher runs the action as a child and waits for it.
+  On INT or TERM it stops that process tree, prints `<error code="interrupted">` and
+  exits 130 or 143. It uses `pgrep` when there is one; it is not a requirement.
 - **CI**: shellcheck + offline test suite on Linux.
 
 ## API coverage & scope

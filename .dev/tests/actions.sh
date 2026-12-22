@@ -275,6 +275,30 @@ action_tests(){
        download_failed cli read-canvas F0800CANV
   stub_reset
 
+  echo "== dispatcher: a signal stops the command =="
+  # Regression: the trap waited for the stuck request, and the action then went on
+  # to post after it had been told to stop.
+  if command -v pgrep >/dev/null 2>&1; then
+    local running dispatcher waited=0 began=$SECONDS
+    STUB_HANG=conversations.list cli send '#general' 'too late' > "$STUB_STATE/out" 2>/dev/null &
+    running=$!
+    while [ ! -f "$STUB_STATE/hanging" ] && [ "$waited" -lt 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+    # The oldest process with this path is the dispatcher; the others are its children.
+    dispatcher=$(pgrep -o -f "$STUB_ROOT/slacker.sh")
+    kill -TERM "$dispatcher"
+    wait "$running"; rc=$?
+    out=$(cat "$STUB_STATE/out")
+    eq     "signal: TERM exits 143" 143 "$rc"
+    want   "signal: the result is one <error>" "$out" 'code="interrupted" action="recover"'
+    unsent "signal: nothing is posted afterwards" chat.postMessage
+    if [ $((SECONDS - began)) -lt 20 ]; then ok "signal: it does not wait for the request"
+    else no "signal: it does not wait for the request" "$((SECONDS - began))s"; fi
+    eq "signal: no process is left" "" "$(pgrep -f "$STUB_ROOT/slacker.sh" || true)"
+  else echo "  skip signal tests: no pgrep"; fi
+  stub_reset
+  oerr "dispatcher: a failing action keeps its exit status" channel_not_found cli read-channel '#nope'
+  stub_reset
+
   echo "== actions/read-channel =="
   stub_reset
   # Regression: a non-numeric count reached $(( )) and aborted with a raw bash
