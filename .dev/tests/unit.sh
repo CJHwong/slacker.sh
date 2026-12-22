@@ -187,6 +187,35 @@ three"
   eq "fuzzy: an explicit id still disambiguates duplicate names" U2 "$(slacker_resolve_user U2 "$uf")"
   rm -rf "$(dirname "$uf")" 2>/dev/null
 
+  echo "== http.sh: which methods may be repeated =="
+  # The list of reads is explicit, so the check walks every method the shipped
+  # code names: a new one has to be put in one list or the other.
+  local method reads=" auth.test chat.getPermalink chat.scheduledMessages.list
+    conversations.history conversations.info conversations.list conversations.members
+    conversations.open conversations.replies dnd.info files.getUploadURLExternal
+    files.info files.list pins.list search.messages usergroups.list
+    usergroups.users.list users.conversations users.getPresence users.info users.list
+    users.lookupByEmail "
+  local writes=" canvases.delete canvases.edit chat.delete chat.deleteScheduledMessage
+    chat.postMessage chat.scheduleMessage chat.update conversations.canvases.create
+    files.completeUploadExternal pins.add pins.remove reactions.add reactions.remove
+    slackLists.items.update users.profile.set "
+  for method in $reads; do
+    if slacker_method_is_read "$method"; then ok "repeatable: $method"
+    else no "repeatable: $method" "treated as a write"; fi
+  done
+  for method in $writes not.listed; do
+    if slacker_method_is_read "$method"; then no "not repeatable: $method" "treated as a read"
+    else ok "not repeatable: $method"; fi
+  done
+  local unlisted=""
+  # shellcheck disable=SC2013  # Method names hold no whitespace.
+  for method in $(cat "$ROOT"/lib/*.sh "$ROOT"/actions/*.sh | grep -v '^ *#' | LC_ALL=C grep -oE \
+      '(slacker_(api|api_raw|fetch_paginated) |method=)"?[a-zA-Z]+\.[a-zA-Z.]+' | sed 's/.*[ ="]//' | sort -u); do
+    case "$(printf '%s' "$reads$writes" | tr '\n' ' ')" in *" $method "*) ;; *) unlisted="$unlisted $method" ;; esac
+  done
+  eq "every method in the shipped code is classified" "" "$unlisted"
+
   echo "== parse.sh: permalink =="
   eq "permalink: top-level" \
     "$(printf 'C123\t1700000000.123456\t')" \

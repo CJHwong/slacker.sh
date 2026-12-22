@@ -79,7 +79,7 @@ slacker_read_file() {
     local rawfull contentf; rawfull=$(mktemp "${TMPDIR:-/tmp}/slacker_dl.XXXXXX")
     # -f so an HTTP 401/403 is a failure, not a "successful" download of the error
     # page. External files (Google Docs/Dropbox links shared into Slack) 401 here.
-    curl -fsSL -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$rawfull" \
+    curl -fsSL --connect-timeout 10 --max-time 300 -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$rawfull" \
       || { slacker_error download_failed escalate \
            "couldn't download file $fileid — Slack only serves its own hosted files, so this looks external or restricted." \
            "Open the permalink instead: $perma"; return 1; }
@@ -113,7 +113,7 @@ slacker_read_file() {
     local dir dest
     dir="$SLACKER_CACHE_DIR/files"; mkdir -p "$dir"
     dest="$dir/$fileid-$name"
-    curl -fsSL -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$dest" \
+    curl -fsSL --connect-timeout 10 --max-time 300 -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$dest" \
       || { slacker_error download_failed escalate \
            "couldn't download file $fileid — Slack only serves its own hosted files, so this looks external or restricted." \
            "Open the permalink instead: $perma"; return 1; }

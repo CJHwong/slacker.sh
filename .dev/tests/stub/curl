@@ -14,7 +14,15 @@
 #                         download/default     fallback download payload
 #   SLACKER_STUB_STATE  writable scratch (required): call log + per-method counters
 #   SLACKER_STUB_FAIL   if the URL contains this substring, exit like a transport
-#                       failure (curl 7) so the network_error path can be tested
+#                       failure so the network_error path can be tested
+#   SLACKER_STUB_FAIL_CODE  the exit status for that failure (default 7, a refused
+#                       connection; 28 is a timeout)
+#   SLACKER_STUB_STATUS <last URL segment>=<code>[,<code>...]: the HTTP status of
+#                       each attempt in order; the last one repeats. As in real
+#                       curl, --retry N repeats a 429 or 5xx, and each repeat is
+#                       logged as its own CALL line. -f turns 400 and up into 22.
+#   SLACKER_STUB_RETRY_AFTER  the Retry-After header value (default 0)
+#   SLACKER_STUB_HANG   if the URL contains this substring, never answer
 #
 # A response body is looked up most-specific first:
 #   0. api/<method>.<SLACKER_STUB_VARIANT>.json — an explicit per-test override,
@@ -33,22 +41,58 @@ mkdir -p "$state"
 
 # Record the whole invocation for request assertions. Newlines inside values are
 # folded so one call stays one greppable line.
-{
-  printf 'CALL'
-  for a in "$@"; do printf ' %s' "$a" | tr '\n' '~'; done
-  printf '\n'
-} >> "$state/calls.log"
+log_call() {
+  {
+    printf 'CALL'
+    for a in "$@"; do printf ' %s' "$a" | tr '\n' '~'; done
+    printf '\n'
+  } >> "$state/calls.log"
+}
+log_call "$@"
+
+# http_status <n>: the status of attempt n for this URL, from SLACKER_STUB_STATUS.
+http_status() {
+  case "${SLACKER_STUB_STATUS:-}" in
+    "${url##*/}="*) ;;
+    *) echo 200; return ;;
+  esac
+  codes="${SLACKER_STUB_STATUS#*=}"
+  i=1
+  while [ "$i" -lt "$1" ]; do
+    case "$codes" in *,*) codes="${codes#*,}" ;; esac
+    i=$((i + 1))
+  done
+  echo "${codes%%,*}"
+}
+
+# next_attempt <key>: print the 1-based number of this attempt and count it.
+next_attempt() {
+  counter="$state/n.$1"
+  n=1
+  [ -f "$counter" ] && n=$(cat "$counter")
+  echo $((n + 1)) > "$counter"
+  echo "$n"
+}
 
 url=''
 dest=''
 keys=''
+headers=''
+write_out=''
+retries=0
+fail_http=''
 while [ $# -gt 0 ]; do
   case "$1" in
     # Flags that take a separate value. --data-urlencode is consumed as a pair so
     # a message body that happens to contain a URL is never mistaken for the
     # request target.
-    -H|-X|-o|--data-urlencode|--data-binary|--retry)
-      [ "$1" = "-o" ] && dest="${2:-}"
+    -H|-X|-o|-D|-w|--data-urlencode|--data-binary|--retry|--connect-timeout|--max-time)
+      case "$1" in
+        -o)      dest="${2:-}" ;;
+        -D)      headers="${2:-}" ;;
+        -w)      write_out="${2:-}" ;;
+        --retry) retries="${2:-0}" ;;
+      esac
       if [ "$1" = "--data-urlencode" ]; then
         # Collect id-shaped parameter values as candidate fixture keys. The length
         # and character bounds keep message bodies out of the filename space.
@@ -61,6 +105,7 @@ while [ $# -gt 0 ]; do
       fi
       shift 2 || shift ;;
     http://*|https://*) url="$1"; shift ;;
+    -f*) fail_http=1; shift ;;
     *) shift ;;
   esac
 done
@@ -68,8 +113,14 @@ done
 if [ -n "${SLACKER_STUB_FAIL:-}" ]; then
   case "$url" in
     *"$SLACKER_STUB_FAIL"*)
-      echo "curl: (7) stubbed transport failure for $url" >&2
-      exit 7 ;;
+      code="${SLACKER_STUB_FAIL_CODE:-7}"
+      echo "curl: ($code) stubbed transport failure for $url" >&2
+      exit "$code" ;;
+  esac
+fi
+if [ -n "${SLACKER_STUB_HANG:-}" ]; then
+  case "$url" in
+    *"$SLACKER_STUB_HANG"*) : > "$state/hanging"; exec sleep 30 ;;
   esac
 fi
 
@@ -80,6 +131,14 @@ case "$url" in
   */api/*) is_api=1 ;;
   *)       is_api='' ;;
 esac
+
+if [ -z "$is_api" ] && [ -n "$fail_http" ]; then
+  status=$(http_status 1)
+  if [ "$status" -ge 400 ]; then
+    echo "curl: (22) The requested URL returned error: $status" >&2
+    exit 22
+  fi
+fi
 
 # A download (read-file / read-canvas): serve bytes into -o, print nothing.
 if [ -z "$is_api" ] && [ -n "$dest" ]; then
@@ -99,10 +158,30 @@ fi
 [ -n "$is_api" ] || exit 0
 
 method="${url##*/}"
-counter="$state/n.$method"
-n=1
-[ -f "$counter" ] && n=$(cat "$counter")
-echo $((n + 1)) > "$counter"
+n=$(next_attempt "$method")
+status=$(http_status "$n")
+while [ "$retries" -gt 0 ]; do
+  case "$status" in 429|5??) ;; *) break ;; esac
+  log_call "(retry) $url"
+  retries=$((retries - 1))
+  n=$(next_attempt "$method")
+  status=$(http_status "$n")
+done
+[ -z "$headers" ] || printf 'HTTP/1.1 %s\r\nRetry-After: %s\r\n\r\n' \
+  "$status" "${SLACKER_STUB_RETRY_AFTER:-0}" > "$headers"
+# finish: the status that -w asks for goes to stdout after the body.
+finish() {
+  [ -z "$write_out" ] || printf '%s' "$status"
+  exit 0
+}
+case "$status" in
+  200) ;;
+  *)
+    answer='<html>upstream error</html>'
+    [ "$status" != 429 ] || answer='{"ok":false,"error":"ratelimited"}'
+    if [ -n "$dest" ]; then printf '%s' "$answer" > "$dest"; else printf '%s' "$answer"; fi
+    finish ;;
+esac
 
 body=''
 if [ -n "${SLACKER_STUB_VARIANT:-}" ] \
@@ -117,8 +196,10 @@ done
 if [ ! -f "$body" ]; then
   # Surface a missing fixture as a Slack-shaped error so the caller renders a
   # clean <error> instead of dying on malformed JSON.
-  printf '{"ok":false,"error":"stub_missing_fixture_%s"}' "$method"
-  exit 0
+  answer="{\"ok\":false,\"error\":\"stub_missing_fixture_$method\"}"
+  if [ -n "$dest" ]; then printf '%s' "$answer" > "$dest"; else printf '%s' "$answer"; fi
+  finish
 fi
 # Honor -o the way curl does: the body goes to the file, not stdout.
 if [ -n "$dest" ]; then cat "$body" > "$dest"; else cat "$body"; fi
+finish

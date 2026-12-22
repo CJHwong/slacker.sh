@@ -132,7 +132,7 @@ slacker_send_with_files() {
       --data-urlencode "filename=$fn" --data-urlencode "length=$len") || return 1
     url=$(printf '%s' "$up" | jq -r '.upload_url')
     fid=$(printf '%s' "$up" | jq -r '.file_id')
-    curl -sSL --data-binary @"$path" "$url" >/dev/null \
+    curl -fsSL --connect-timeout 10 --max-time 300 --data-binary @"$path" "$url" >/dev/null \
       || { slacker_error upload_failed escalate "byte upload failed for $path." \
            "Retry; if it persists the file may be too large or the upload URL expired."; return 1; }
     uploads=$(jq -cn --argjson a "$uploads" --arg id "$fid" --arg t "$fn" '$a + [{id:$id,title:$t}]')

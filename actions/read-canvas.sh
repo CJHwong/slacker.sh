@@ -51,7 +51,7 @@ slacker_read_canvas() {
   # Read into jq via --rawfile (ARG_MAX-safe). Temps are under the run-scoped TMPDIR.
   local fullf renderedf contentf
   fullf=$(mktemp "${TMPDIR:-/tmp}/slacker_dl.XXXXXX")
-  curl -sSL -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$fullf" \
+  curl -fsSL --connect-timeout 10 --max-time 300 -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$fullf" \
     || { slacker_error download_failed escalate "couldn't download canvas $canvas_id." \
          "Open the permalink instead: $perma"; return 1; }
   renderedf=$(mktemp "${TMPDIR:-/tmp}/slacker_render.XXXXXX")

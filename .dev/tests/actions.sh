@@ -214,6 +214,67 @@ action_tests(){
   hasnt "transport: no second code welded on" 'unknown"' "$out"
   stub_reset
 
+  local rc
+  echo "== transport: a write is never repeated on a guess =="
+  # Regression: curl --retry repeated every POST that got a 5xx or timed out.
+  # Slack can accept a message and still answer 502, so one send posted twice.
+  stub_reset
+  out=$(STUB_STATUS='chat.postMessage=502,200' cli send '#general' 'once only' 2>/dev/null); rc=$?
+  eq    "write: a 502 fails the command" 1 "$rc"
+  want  "write: a 502 asks for a check first" "$out" 'code="write_uncertain" action="recover"'
+  calls "write: a 502 is not repeated" 1 chat.postMessage
+  stub_reset
+  STUB_FAIL=chat.postMessage STUB_FAIL_CODE=28 oerr "write: a timeout asks for a check first" \
+       write_uncertain cli send '#general' 'once only'
+  calls "write: a timeout is not repeated" 1 chat.postMessage
+  stub_reset
+  STUB_VARIANT=unreadable oerr "write: an unreadable answer asks for a check first" \
+       write_uncertain cli send '#general' 'once only'
+  stub_reset
+  STUB_VARIANT=internal oerr "write: internal_error asks for a check first" \
+       write_uncertain cli send '#general' 'once only'
+  stub_reset
+  # react reads the body itself, so it takes the raw path rather than slacker_api.
+  STUB_STATUS='reactions.add=503' oerr "write: a raw-body action reports it too" \
+       write_uncertain cli react "$SLACKER_T_LINK" eyes
+  calls "write: the reaction is not repeated" 1 reactions.add
+
+  # A 429 is a refusal, so Slack has not acted and a repeat is safe.
+  stub_reset
+  STUB_STATUS='chat.postMessage=429,200' xml "write: a 429 waits, then sends" '<sent' \
+       send '#general' 'after the wait'
+  calls "write: the 429 is repeated once" 2 chat.postMessage
+  stub_reset
+  STUB_STATUS='chat.postMessage=429' oerr "write: a lasting 429 is a rate limit" ratelimited \
+       cli send '#general' 'busy'
+  calls "write: a lasting 429 stops after three repeats" 4 chat.postMessage
+  stub_reset
+  STUB_STATUS='chat.postMessage=429' STUB_RETRY_AFTER=600 \
+       oerr "write: a very long wait is handed back" ratelimited cli send '#general' 'busy'
+  calls "write: a very long wait is not slept" 1 chat.postMessage
+  stub_reset
+  # curl 6 is a failed name lookup: nothing left this machine.
+  STUB_FAIL=chat.postMessage STUB_FAIL_CODE=6 oerr "write: an unsent request is a network error" \
+       network_error cli send '#general' 'offline'
+
+  stub_reset
+  STUB_STATUS='conversations.history=503,200' xml "read: a 503 is still repeated" '<channel' \
+       read-channel '#general' --limit 1
+  calls "read: the repeat happened" 2 conversations.history
+  sent "read: calls have a connect limit" '--connect-timeout 10 --max-time 60'
+  stub_reset
+  xml  "write: sends normally" '<sent' send '#general' 'limits'
+  out=$(grep 'chat.postMessage' "$STUB_STATE/calls.log")
+  has   "write: has a time limit" '--max-time 60' "$out"
+  hasnt "write: has no curl --retry" '--retry' "$out"
+  stub_reset
+  xml  "read-canvas: downloads" '<canvas' read-canvas F0800CANV
+  sent "read-canvas: the download has a time limit" '--max-time 300'
+  stub_reset
+  STUB_STATUS='canvas.html=403' oerr "read-canvas: an HTTP error page is not a canvas" \
+       download_failed cli read-canvas F0800CANV
+  stub_reset
+
   echo "== actions/read-channel =="
   stub_reset
   # Regression: a non-numeric count reached $(( )) and aborted with a raw bash

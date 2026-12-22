@@ -108,6 +108,7 @@ slacker_read_channel() {
       wdir=$(mktemp -d "${TMPDIR:-/tmp}/slacker_thrd.XXXXXX")
       export SLACKER_RC_CHAN="$chan_id" SLACKER_RC_CAP="$reply_cap" SLACKER_RC_DIR="$wdir"
       export -f slacker__rc_reply_worker slacker_fetch_replies slacker_api slacker_api_raw \
+        slacker_method_is_read slacker_post_write \
         slacker_require_token slacker_explain_error slacker_error
       # 3>/dev/null in the worker: a thread fetch is best-effort, so a failed one
       # must not leak an <error> onto fd 3 (the real stdout) mid-payload.

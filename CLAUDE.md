@@ -54,6 +54,10 @@ links decoded, threads sized, timestamps humanized). The repo root *is* the skil
   error leaks onto an otherwise-successful payload. stderr is for advisories only
   (token warnings; cache chatter behind `SLACKER_SH_VERBOSE`). Usage/help/unknown-flag
   text stays on stderr — it's not a result.
+- **Never repeat a write unless Slack refused it.** A new read method goes in
+  `slacker_method_is_read` (lib/http.sh); a method that is not listed is a write and
+  is not retried on a 5xx or a timeout. `unit.sh` fails until a new method is
+  classified there.
 - **Naming:** prefix everything `slacker_sh` / `SLACKER_SH_`.
 - **Mutations** (send/edit/delete/react/pin/schedule/edit-list) are exercised only against a
   self-DM in tests, never a shared channel.

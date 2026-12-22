@@ -198,6 +198,10 @@ _cli_env(){
     "SLACKER_SH_NO_UPDATE_CHECK=1"
     "SLACKER_SH_SIGNATURE=${STUB_SIG:-off}"
     "SLACKER_STUB_FAIL=${STUB_FAIL:-}"
+    "SLACKER_STUB_FAIL_CODE=${STUB_FAIL_CODE:-}"
+    "SLACKER_STUB_STATUS=${STUB_STATUS:-}"
+    "SLACKER_STUB_RETRY_AFTER=${STUB_RETRY_AFTER:-}"
+    "SLACKER_STUB_HANG=${STUB_HANG:-}"
     "SLACKER_STUB_VARIANT=${STUB_VARIANT:-}"
   )
   # Lowercase suffixes: workspace names are case-sensitive env-var suffixes, and
@@ -224,6 +228,10 @@ unsent(){ local n="$1" sub="$2"
   if grep -qF -- "$sub" "$STUB_STATE/calls.log" 2>/dev/null; then
     no "$n" "a request unexpectedly contains: $sub"
   else ok "$n"; fi; }
+
+# calls NAME COUNT METHOD : the stub recorded exactly COUNT attempts at METHOD.
+calls(){ local n="$1" want_count="$2" method="$3"
+  eq "$n" "$want_count" "$(grep -c -- "/api/$method\( \|\$\)" "$STUB_STATE/calls.log" 2>/dev/null || true)"; }
 
 # summary : print the tally; succeed only when nothing failed. Call once, last.
 summary(){ echo; echo "== $PASS passed, $FAIL failed =="; [ "$FAIL" -eq 0 ]; }

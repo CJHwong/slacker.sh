@@ -240,6 +240,16 @@ the scope), `not_allowed_token_type`, the auth-failure family,
 `msg_too_long`, `already_reacted`, `rate_limited`, and network failure.
 `resolve_channel`/`resolve_user` add their own hints (use id; rebuild cache).
 
+**A write is never repeated on a guess.** Slack can accept a POST and still answer
+502, or answer after the client gave up. `curl --retry` repeats both, so one send
+became two messages. `slacker_method_is_read` lists the methods that are safe to
+repeat, and those keep `curl --retry`. Every other method is a write and goes
+through `slacker_post_write`. That repeats only when Slack cannot have acted: HTTP
+429 (after `Retry-After`, up to three times and 120 seconds each) or a refused
+connection. An unclear outcome is `write_uncertain`, which tells the caller to read
+the target first. The list names reads, not writes, so a forgotten method fails
+safe. All API calls stop after 60 seconds and file transfers after 300.
+
 Scope-gated actions degrade with a clear `missing_scope` message rather than a
 hard failure: `pin` (`pins:write`), `whois` dnd (`dnd:read`). With the app
 installed from `slack-manifest.json`, all scopes are granted.
