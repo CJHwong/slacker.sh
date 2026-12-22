@@ -15,8 +15,15 @@ slacker_edit() {
         --channel) slacker_flag_value "$1" "$#" || return 1; chan="$2"; shift 2; continue ;;
         --ts)      slacker_flag_value "$1" "$#" || return 1; ts="$2"; shift 2; continue ;;
         --mrkdwn)  raw_mrkdwn="true"; shift; continue ;;
-        http*)     url="$1"; shift; continue ;;
         -*)        echo "edit: unknown flag $1 (use -- before text that starts with a dash)" >&2; return 1 ;;
+      esac
+    fi
+    # Only the first permalink is the target, and only when --channel/--ts did not
+    # name one. Any other URL is message text.
+    if [ -z "$endopts$url$chan$ts" ]; then
+      case "$1" in
+        *[[:space:]]*) : ;;
+        http*/archives/*) url="$1"; shift; continue ;;
       esac
     fi
     if [ -z "$text" ]; then text="$1"; else text="$text $1"; fi

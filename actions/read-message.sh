@@ -7,6 +7,18 @@
 # --no-thread collapses to just that single message.
 # Sourced by slacker.sh with the action args as "$@".
 
+# The <error> for a message that is not where the link says. $1 ts, $2 channel,
+# $3 the thread root that was searched (empty when none was known).
+slacker_message_missing() {
+  local missing_action="escalate" missing_next
+  missing_next="The supplied thread root did not yield this reply. Do not retry with guessed roots; surface the missing message to the user."
+  if [ -z "$3" ]; then
+    missing_action="recover"
+    missing_next="If you already know this reply's root timestamp, add thread_ts=<root-ts> to the same permalink and retry once, keeping its channel and reply timestamp. Otherwise stop and ask for the full reply permalink."
+  fi
+  slacker_error message_not_found "$missing_action" "message $1 not found in $2." "$missing_next"
+}
+
 slacker_read_message() {
   local arg
   for arg in "$@"; do
@@ -70,11 +82,13 @@ slacker_read_message() {
     # A thread can be large; keep the conversation in files and pass via stdin/
     # --slurpfile so nothing big hits the command line (ARG_MAX-safe).
     local rdata convof trunc focus threadsf umap cmap
-    rdata=$(slacker_fetch_replies "$chan_id" "$root" "${SLACKER_REPLY_CAP:-200}") || return 1
+    rdata=$(slacker_fetch_replies "$chan_id" "$root" "${SLACKER_REPLY_CAP:-200}" "$msg_ts") || return 1
     convof=$(mktemp "${TMPDIR:-/tmp}/slacker_convo.XXXXXX")
     printf '%s' "$rdata" | jq -c '.messages' > "$convof"
     trunc=$(printf '%s' "$rdata" | jq -c 'if .truncated then [{slacker_more:true}] else [] end')
-    focus=$(jq -c --arg t "$msg_ts" '(.[] | select(.ts == $t)) // .[0]' "$convof")
+    focus=$(mktemp "${TMPDIR:-/tmp}/slacker_focus.XXXXXX")
+    jq -c --arg t "$msg_ts" 'first(.[] | select(.ts == $t)) // empty' "$convof" > "$focus"
+    [ -s "$focus" ] || { slacker_message_missing "$msg_ts" "$chan_id" "$root"; return 1; }
     # threads map {msg_ts: context}; context = whole convo (reply link) or replies (root link)
     threadsf=$(mktemp "${TMPDIR:-/tmp}/slacker_thr.XXXXXX")
     if [ "$msg_ts" = "$root" ]; then
@@ -88,14 +102,14 @@ slacker_read_message() {
     slacker_augment_channels "$channels_file" < "$convof" > "$cmap"
     jq -rn -L "$SLACKER_ROOT/lib" 'include "render";
       ($users[0]) as $u | ($channels[0]) as $c | ($threads[0]) as $tmap |
-      ($focus | render_msg($u; $c; $tmap; $target))
+      ($focus[0] | render_msg($u; $c; $tmap; $target))
     ' \
       --slurpfile users "$umap" \
       --slurpfile channels "$cmap" \
       --slurpfile threads "$threadsf" \
-      --argjson focus "$focus" \
+      --slurpfile focus "$focus" \
       --arg target "$msg_ts"
-    rm -f "$umap" "$cmap" "$convof" "$threadsf"
+    rm -f "$umap" "$cmap" "$convof" "$threadsf" "$focus"
     return 0
   fi
 
@@ -105,20 +119,11 @@ slacker_read_message() {
     msg="$single_msg"
   elif [ -n "$thread" ]; then
     local rbody
-    rbody=$(slacker_api conversations.replies --data-urlencode "channel=$chan_id" \
-      --data-urlencode "ts=${root:-$thread}" --data-urlencode "limit=200") || return 1
-    msg=$(printf '%s' "$rbody" | jq -c --arg t "$msg_ts" '(.messages[] | select(.ts == $t)) // empty')
+    rbody=$(slacker_fetch_replies "$chan_id" "${root:-$thread}" 1 "$msg_ts") || return 1
+    msg=$(printf '%s' "$rbody" | jq -c --arg t "$msg_ts" 'first(.messages[] | select(.ts == $t)) // empty')
   fi
   if [ -z "$msg" ] || [ "$msg" = "null" ]; then
-    local missing_action="escalate" missing_next
-    missing_next="The supplied thread root did not yield this reply. Do not retry with guessed roots; surface the missing message to the user."
-    if [ -z "$thread" ]; then
-      missing_action="recover"
-      missing_next="If you already know this reply's root timestamp, add thread_ts=<root-ts> to the same permalink and retry once, keeping its channel and reply timestamp. Otherwise stop and ask for the full reply permalink."
-    fi
-    slacker_error message_not_found "$missing_action" \
-      "message $msg_ts not found in $chan_id." \
-      "$missing_next"
+    slacker_message_missing "$msg_ts" "$chan_id" "$thread"
     return 1
   fi
 
@@ -128,11 +133,11 @@ slacker_read_message() {
   printf '%s' "$msg" | slacker_augment_channels "$channels_file" > "$cmap"
   jq -rn -L "$SLACKER_ROOT/lib" 'include "render";
     ($users[0]) as $u | ($channels[0]) as $c |
-    ($msg | render_msg($u; $c; {}; ""))
+    ($msg[0] | render_msg($u; $c; {}; ""))
   ' \
     --slurpfile users "$umap" \
     --slurpfile channels "$cmap" \
-    --argjson msg "$msg"
+    --slurpfile msg <(printf '%s' "$msg")
   rm -f "$umap" "$cmap"
 }
 

@@ -101,7 +101,7 @@ Full flags below (or run any action bare to print its usage).
 | `react <permalink\|--channel/--ts> <emoji> [--remove]` | add/remove a reaction |
 | `pin <permalink\|--channel/--ts> [--remove]` | pin/unpin a message |
 | `status <text> [--emoji <name>] [--expires <when>]` \| `status --clear` | set or clear your own profile status (100 characters max) |
-| `schedule <#ch\|@user> <text> --at <when> \| --list \| --cancel <id> --channel <ch>` | scheduled messages (`when`: epoch, `YYYY-MM-DD HH:MM`, or `+30m`) |
+| `schedule <#ch\|@user> <text> --at <when> \| --list \| --cancel <id> --channel <ch>` | scheduled messages (`when`: epoch, `YYYY-MM-DD HH:MM` in local time, the same with `Z` or `+08:00` at the end, or `+30m`) |
 | `create-canvas <#ch\|id> --title <title> [--markdown-file <path>]` | create a channel canvas; the body goes in the same call, so there is no half-made canvas |
 | `edit-canvas <canvas-id\|permalink> --markdown-file <path> [--append]` | replace a canvas's whole content, or append with `--append` |
 | `delete-canvas <canvas-id\|permalink>` | delete a canvas permanently. There is no undo |
@@ -217,6 +217,11 @@ Act on the `action` attribute:
 - `escalate` — stop and surface it to the user. It needs something only they can
   supply (a channel/user id, an email, an OAuth scope, a valid token, channel
   membership); don't retry the same call blindly.
+
+`code="write_uncertain"` means that Slack gave no clear answer to a write, so the
+change may already be there. Read the target first. Run the command again only if
+the change is missing. `code="interrupted"` means the same for a write that a signal
+stopped.
 
 Progress notes and token warnings go to **stderr** and can be ignored; set
 `SLACKER_SH_VERBOSE=1` if you want the cache-build chatter.

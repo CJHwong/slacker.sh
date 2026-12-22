@@ -54,6 +54,10 @@ links decoded, threads sized, timestamps humanized). The repo root *is* the skil
   error leaks onto an otherwise-successful payload. stderr is for advisories only
   (token warnings; cache chatter behind `SLACKER_SH_VERBOSE`). Usage/help/unknown-flag
   text stays on stderr — it's not a result.
+- **Never repeat a write unless Slack refused it.** A new read method goes in
+  `slacker_method_is_read` (lib/http.sh); a method that is not listed is a write and
+  is not retried on a 5xx or a timeout. `unit.sh` fails until a new method is
+  classified there.
 - **Naming:** prefix everything `slacker_sh` / `SLACKER_SH_`.
 - **Mutations** (send/edit/delete/react/pin/schedule/edit-list) are exercised only against a
   self-DM in tests, never a shared channel.
@@ -78,6 +82,9 @@ links decoded, threads sized, timestamps humanized). The repo root *is* the skil
   - **Bash 3.2 mis-parses `\"` inside a `$(…)` that sits inside a double-quoted
     argument.** `f "$(g "…\"x\"…")"` gets word-split and the inner program
     shredded. Assign to a local first — that's what `wantfx` in `helpers.sh` is for.
+  - **`[A-Z]` in a glob also matches lowercase letters** under `en_US.UTF-8`, so
+    `[UW][A-Z0-9]*` took "Wendy" for a user id. Use `slacker_is_id` (lib/parse.sh),
+    and `LC_ALL=C` in front of a `grep` with a letter range.
   - **`PS4` is not inherited portably.** Bash 5.3 imports an exported `PS4`; 5.2
     ignores it. `coverage.sh` passes it to children via `BASH_ENV` instead.
   - **`BASH_XTRACEFD` must not leak to a child process** — it names a fd in the

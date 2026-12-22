@@ -46,7 +46,27 @@ done
 # removed on any exit — normal, error, or interrupt — so nothing leaks.
 SLACKER_RUN_TMP=$(mktemp -d "${TMPDIR:-/tmp}/slacker_run.XXXXXX")
 export TMPDIR="$SLACKER_RUN_TMP"
-trap 'rm -rf "$SLACKER_RUN_TMP"' EXIT INT TERM
+trap 'rm -rf "$SLACKER_RUN_TMP"' EXIT
+
+# Stop the action and every process below it. Parents go first, so none of them
+# can start its next step (another post) when its child dies. Without pgrep only
+# the action itself stops, and a request in flight ends at its own time limit.
+# shellcheck disable=SC2317,SC2329  # Reached from the traps below.
+slacker_stop_tree() {
+  local child children
+  children=$(pgrep -P "$1" 2>/dev/null) || children=""
+  kill -TERM "$1" 2>/dev/null || true
+  for child in $children; do slacker_stop_tree "$child"; done
+}
+# $1 the exit code. A write may already have reached Slack, so say so.
+# shellcheck disable=SC2317,SC2329  # Reached from the traps below.
+slacker_interrupted() {
+  trap '' INT TERM
+  [ -z "${action_pid:-}" ] || slacker_stop_tree "$action_pid"
+  slacker_error interrupted recover "the command was stopped before it finished." \
+    "If it was a write, check whether it was posted before you run it again." || true
+  exit "$1"
+}
 
 # fd 3 is a dup of the real stdout. slacker_error writes structured <error> XML
 # there so it escapes any internal command-substitution capture and reaches the
@@ -191,5 +211,13 @@ for _arg in "$@"; do
   if [ "$_arg" = --export ]; then SLACKER_SH_NO_UPDATE_CHECK=1; break; fi
 done
 slacker_check_update || true
+# The action runs as a child and the dispatcher waits for it, because bash runs a
+# trap only after a foreground child ends: a stuck request could not be stopped.
+trap 'slacker_interrupted 143' TERM
+trap 'slacker_interrupted 130' INT
 # shellcheck source=/dev/null
-. "$script"
+( . "$script" ) <&0 &
+action_pid=$!
+action_rc=0
+wait "$action_pid" || action_rc=$?
+exit "$action_rc"

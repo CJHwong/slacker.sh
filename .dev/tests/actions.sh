@@ -185,6 +185,22 @@ action_tests(){
   local upf; upf=$(mktemp "${TMPDIR:-/tmp}/slacker_up.XXXXXX"); printf 'bytes\n' > "$upf"
   STUB_FAIL='upload/v1' oerr "send: byte upload failure -> upload_failed" upload_failed \
        cli send '#general' --file "$upf"
+  # Regression: the caption went out first, so a file that then failed left it
+  # posted under a plain failure, and the retry posted it again.
+  stub_reset
+  STUB_STATUS='ABC=500' oerr "send: an HTTP error on the bytes is a failure" upload_failed \
+       cli send '#general' 'the caption' --file "$upf"
+  unsent "send: a failed upload posts no caption" chat.postMessage
+  stub_reset
+  oerr "send: a missing second file" file_not_found \
+       cli send '#general' 'the caption' --file "$upf" --file /nonexistent/path.txt
+  if [ ! -s "$STUB_STATE/calls.log" ]; then ok "send: a missing file makes no API calls"
+  else no "send: a missing file makes no API calls" "curl was invoked"; fi
+  stub_reset
+  out=$(STUB_VARIANT=share-denied cli send '#general' 'the caption' --file "$upf" 2>/dev/null); rc=$?
+  eq    "send: a failed share fails" 1 "$rc"
+  want  "send: a failed share says the caption is out" "$out" 'already posted (ts 1700000100.000100)'
+  calls "send: the caption was posted once" 1 chat.postMessage
   stub_reset
   # With a signature configured, a file caption carries it appended as mrkdwn
   # (the upload API has no blocks parameter).
@@ -212,6 +228,91 @@ action_tests(){
   want  "transport: a concatenated body still yields one <error>" "$out" '<error'
   has   "transport: the code is a single token" 'code="ratelimited"' "$out"
   hasnt "transport: no second code welded on" 'unknown"' "$out"
+  stub_reset
+
+  local rc
+  echo "== transport: a write is never repeated on a guess =="
+  # Regression: curl --retry repeated every POST that got a 5xx or timed out.
+  # Slack can accept a message and still answer 502, so one send posted twice.
+  stub_reset
+  out=$(STUB_STATUS='chat.postMessage=502,200' cli send '#general' 'once only' 2>/dev/null); rc=$?
+  eq    "write: a 502 fails the command" 1 "$rc"
+  want  "write: a 502 asks for a check first" "$out" 'code="write_uncertain" action="recover"'
+  calls "write: a 502 is not repeated" 1 chat.postMessage
+  stub_reset
+  STUB_FAIL=chat.postMessage STUB_FAIL_CODE=28 oerr "write: a timeout asks for a check first" \
+       write_uncertain cli send '#general' 'once only'
+  calls "write: a timeout is not repeated" 1 chat.postMessage
+  stub_reset
+  STUB_VARIANT=unreadable oerr "write: an unreadable answer asks for a check first" \
+       write_uncertain cli send '#general' 'once only'
+  stub_reset
+  STUB_VARIANT=internal oerr "write: internal_error asks for a check first" \
+       write_uncertain cli send '#general' 'once only'
+  stub_reset
+  # react reads the body itself, so it takes the raw path rather than slacker_api.
+  STUB_STATUS='reactions.add=503' oerr "write: a raw-body action reports it too" \
+       write_uncertain cli react "$SLACKER_T_LINK" eyes
+  calls "write: the reaction is not repeated" 1 reactions.add
+
+  # A 429 is a refusal, so Slack has not acted and a repeat is safe.
+  stub_reset
+  STUB_STATUS='chat.postMessage=429,200' xml "write: a 429 waits, then sends" '<sent' \
+       send '#general' 'after the wait'
+  calls "write: the 429 is repeated once" 2 chat.postMessage
+  stub_reset
+  STUB_STATUS='chat.postMessage=429' oerr "write: a lasting 429 is a rate limit" ratelimited \
+       cli send '#general' 'busy'
+  calls "write: a lasting 429 stops after three repeats" 4 chat.postMessage
+  stub_reset
+  STUB_STATUS='chat.postMessage=429' STUB_RETRY_AFTER=600 \
+       oerr "write: a very long wait is handed back" ratelimited cli send '#general' 'busy'
+  calls "write: a very long wait is not slept" 1 chat.postMessage
+  stub_reset
+  # curl 6 is a failed name lookup: nothing left this machine.
+  STUB_FAIL=chat.postMessage STUB_FAIL_CODE=6 oerr "write: an unsent request is a network error" \
+       network_error cli send '#general' 'offline'
+
+  stub_reset
+  STUB_STATUS='conversations.history=503,200' xml "read: a 503 is still repeated" '<channel' \
+       read-channel '#general' --limit 1
+  calls "read: the repeat happened" 2 conversations.history
+  sent "read: calls have a connect limit" '--connect-timeout 10 --max-time 60'
+  stub_reset
+  xml  "write: sends normally" '<sent' send '#general' 'limits'
+  out=$(grep 'chat.postMessage' "$STUB_STATE/calls.log")
+  has   "write: has a time limit" '--max-time 60' "$out"
+  hasnt "write: has no curl --retry" '--retry' "$out"
+  stub_reset
+  xml  "read-canvas: downloads" '<canvas' read-canvas F0800CANV
+  sent "read-canvas: the download has a time limit" '--max-time 300'
+  stub_reset
+  STUB_STATUS='canvas.html=403' oerr "read-canvas: an HTTP error page is not a canvas" \
+       download_failed cli read-canvas F0800CANV
+  stub_reset
+
+  echo "== dispatcher: a signal stops the command =="
+  # Regression: the trap waited for the stuck request, and the action then went on
+  # to post after it had been told to stop.
+  if command -v pgrep >/dev/null 2>&1; then
+    local running dispatcher waited=0 began=$SECONDS
+    STUB_HANG=conversations.list cli send '#general' 'too late' > "$STUB_STATE/out" 2>/dev/null &
+    running=$!
+    while [ ! -f "$STUB_STATE/hanging" ] && [ "$waited" -lt 100 ]; do sleep 0.1; waited=$((waited + 1)); done
+    # The oldest process with this path is the dispatcher; the others are its children.
+    dispatcher=$(pgrep -o -f "$STUB_ROOT/slacker.sh")
+    kill -TERM "$dispatcher"
+    wait "$running"; rc=$?
+    out=$(cat "$STUB_STATE/out")
+    eq     "signal: TERM exits 143" 143 "$rc"
+    want   "signal: the result is one <error>" "$out" 'code="interrupted" action="recover"'
+    unsent "signal: nothing is posted afterwards" chat.postMessage
+    if [ $((SECONDS - began)) -lt 20 ]; then ok "signal: it does not wait for the request"
+    else no "signal: it does not wait for the request" "$((SECONDS - began))s"; fi
+    eq "signal: no process is left" "" "$(pgrep -f "$STUB_ROOT/slacker.sh" || true)"
+  else echo "  skip signal tests: no pgrep"; fi
+  stub_reset
+  oerr "dispatcher: a failing action keeps its exit status" channel_not_found cli read-channel '#nope'
   stub_reset
 
   echo "== actions/read-channel =="
@@ -358,6 +459,42 @@ action_tests(){
       read-message "https://x.slack.com/archives/C100/p1700000310000100?thread_ts=1700000300.000100" --no-thread
   sent "read-message: reply lookup uses conversations.replies" 'conversations.replies'
 
+  # Regression: the linked reply was looked up in the first page only, and a reply
+  # that was not there was replaced by the thread root, with exit status 0.
+  local late_link='https://x.slack.com/archives/C100/p1700000320000100?thread_ts=1700000300.000100'
+  stub_reset
+  out=$(SLACKER_REPLY_CAP=1 cli read-message "$late_link" 2>/dev/null)
+  want "read-message: a reply past the cap is still the target" "$out" 'ts="1700000320.000100" target="true"'
+  stub_reset
+  xml   "read-message: --no-thread finds a reply on page two" 'external chiming in' \
+        read-message "$late_link" --no-thread
+  calls "read-message: it read both pages" 2 conversations.replies
+  stub_reset
+  out=$(SLACKER_REPLY_CAP=1 cli read-message "$SLACKER_T_LINK?thread_ts=1700000300.000100" 2>/dev/null)
+  want  "read-message: a target within the cap keeps the cap" "$out" '<more'
+  calls "read-message: and reads no second page" 1 conversations.replies
+  stub_reset
+  out=$(cli read-message 'https://x.slack.com/archives/C100/p1700000315000100?thread_ts=1700000300.000100' 2>/dev/null); rc=$?
+  eq    "read-message: a deleted reply fails" 1 "$rc"
+  want  "read-message: a deleted reply is reported" "$out" 'code="message_not_found" action="escalate"'
+  hasnt "read-message: the root does not stand in for it" 'deploy is green' "$out"
+
+  # Regression: the message went through argv, so one with very large blocks died
+  # with "Argument list too long" and an empty stdout.
+  stub_reset
+  local flag bigdir="$STUB_STATE/fixtures"
+  local biglink='https://x.slack.com/archives/C100/p1700000310000100?thread_ts=1700000300.000100'
+  cp -R "$SLACKER_STUB_DIR" "$bigdir"
+  jq -cn '{ok:true,has_more:false,messages:[
+    {user:"U1",ts:"1700000300.000100",text:"root",thread_ts:"1700000300.000100"},
+    {user:"U1",ts:"1700000310.000100",text:("x" * 1200000),thread_ts:"1700000300.000100"}]}' \
+    > "$bigdir/api/conversations.replies.big.json"
+  for flag in '' --no-thread; do
+    out=$(STUB_VARIANT=big SLACKER_STUB_DIR="$bigdir" cli read-message "$biglink" ${flag:+"$flag"} 2>/dev/null); rc=$?
+    eq "read-message: a very large message renders ${flag:-with its thread}" "0 yes" \
+       "$rc $([ "${#out}" -gt 1200000 ] && echo yes)"
+  done
+
   # A reply can be absent from channel history even though its thread is readable.
   # Recover with the already-known root, keeping the reply as the target.
   local reply_link='https://x.slack.com/archives/C100/p1700000310000100' read_rc
@@ -485,6 +622,18 @@ action_tests(){
   errs "whois: no args -> usage" 'usage: slacker.sh whois' cli whois
   errs "whois: unknown flag"     'unknown flag'            cli whois --nope
 
+  # A capitalized name that starts like an id goes through the directory.
+  local utf8; utf8=$(locale -a 2>/dev/null | grep -i '^en_US.utf-\{0,1\}8$' | head -1)
+  utf8="${utf8:-C}"
+  stub_reset
+  LC_ALL="$utf8" oerr "whois: @Wendy is a name, not an id" user_not_found cli whois '@Wendy'
+  stub_reset
+  LC_ALL="$utf8" oerr "usergroup: a capitalized name is looked up" usergroup_not_found \
+       cli usergroup Support
+  stub_reset
+  STUB_VARIANT=group-dm LC_ALL="$utf8" oerr "send --with: Doris is a person, not a channel" \
+       user_not_found cli send U1 --with Doris -- Hello
+
   echo "== actions/channel-info =="
   stub_reset
   xml "channel-info: topic"    '<topic>ship it'    channel-info '#general'
@@ -509,7 +658,13 @@ action_tests(){
   stub_reset
   xml "read-file: id extracted from a permalink" '<file' read-file 'https://x.slack.com/files/U1/F0900PLAN/plan.md'
   stub_reset
-  xml "read-file: external file has no url_private" 'no url_private' read-file F0600EXTR
+  # Regression: this <error> came back with exit status 0.
+  out=$(cli read-file F0600EXTR 2>/dev/null); rc=$?
+  eq   "read-file: external file without a download fails" 1 "$rc"
+  want "read-file: external file has no url_private" "$out" 'no url_private'
+  stub_reset
+  # Regression: a slash in the name pointed into a cache folder that does not exist.
+  xml "read-file: a slash in the name is saved as _" 'F0C00SLSH-before_after.png' read-file F0C00SLSH
   stub_reset
   xml "read-file: html reduced to text"      'Runbook'    read-file F0500HTML
   stub_reset
@@ -892,6 +1047,19 @@ action_tests(){
   stub_reset
   xml  "edit: default uses markdown_text" '<edited' edit "$SLACKER_T_LINK" '**bold**'
   sent "edit: default sends markdown_text=" 'markdown_text=**bold**'
+  stub_reset
+  # Regression: every word that starts with http replaced the target link.
+  xml  "edit: a second link is text" '<edited' \
+       edit "$SLACKER_T_LINK" 'https://x.slack.com/archives/C200/p1700000400000100'
+  sent "edit: the first link is the target" 'ts=1700000300.000100'
+  sent "edit: the second link is the body" 'markdown_text=https://x.slack.com/archives/C200/p1700000400000100'
+  stub_reset
+  xml  "edit: a link is text after --channel/--ts" '<edited' \
+       edit --channel '#general' --ts 1700000300.000100 'https://example.com/notes'
+  sent "edit: the link reaches the API" 'markdown_text=https://example.com/notes'
+  stub_reset
+  xml  "edit: text may start with a link" '<edited' edit "$SLACKER_T_LINK" 'https://example.com/a is up'
+  sent "edit: the whole text is kept" 'markdown_text=https://example.com/a is up'
   stub_reset
   # Regression: edit used to send a bare text field, and chat.update replaces the
   # message, so the signature footer the send wrote was dropped. Signed edits must

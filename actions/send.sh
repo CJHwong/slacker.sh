@@ -21,6 +21,7 @@ slacker_thread_ts() {
 slacker_send() {
   local channel="" text="" thread="" broadcast="" thread_ts="" no_unfurl="" raw_mrkdwn="" endopts=""
   local files=() with_users=()
+  export SLACKER_SH_PARTIAL_NOTE=""
   SLACKER_SH_DM_CHANNEL="" SLACKER_SH_DM_AUDIENCE=null SLACKER_SH_DM_TYPE=""
   while [ $# -gt 0 ]; do
     if [ -z "$endopts" ]; then
@@ -48,19 +49,24 @@ slacker_send() {
     return 1
   fi
 
-  local channels_file chan_id
+  # Check every file before anything is opened or posted. A caption that is already
+  # out when a path turns out to be wrong gets posted again on the retry.
+  local path
+  if [ "${#files[@]}" -gt 0 ]; then
+    for path in "${files[@]}"; do
+      if [ ! -f "$path" ] || [ ! -r "$path" ]; then
+        slacker_error file_not_found escalate "file not found: $path." "Check the path and retry."
+        return 1
+      fi
+    done
+  fi
+
+  local channels_file chan_id uploads
   if [ "${#with_users[@]}" -gt 0 ]; then
     if [ -n "$thread" ] || [ -n "$broadcast" ]; then
       slacker_error bad_group_options recover "--with cannot be combined with --thread or --broadcast." \
         "Start the group first, then reply using its verified conversation id and thread."
       return 1
-    fi
-    local path
-    if [ "${#files[@]}" -gt 0 ]; then
-      for path in "${files[@]}"; do
-        [ -f "$path" ] || { slacker_error file_not_found escalate "file not found: $path." \
-          "Check the path before opening the group."; return 1; }
-      done
     fi
     slacker_prepare_dm "$channel" "${with_users[@]}" || return 1
     chan_id="$SLACKER_SH_DM_CHANNEL"
@@ -71,6 +77,7 @@ slacker_send() {
   [ -n "$thread" ] && { thread_ts=$(slacker_thread_ts "$thread") || return 1; }
 
   if [ ${#files[@]} -gt 0 ]; then
+    uploads=$(slacker_upload_files "${files[@]}") || return 1
     # Render-friendly caption: with a caption and no explicit thread (and not
     # raw mode), post the caption as a markdown_text message and thread the
     # file(s) under it, so the caption renders (uploads can't render Markdown).
@@ -83,10 +90,11 @@ slacker_send() {
       slacker_body_args "$text" ""
       cap_resp=$(slacker_api chat.postMessage "${cap_args[@]}" "${SLACKER_SH_BODY_ARGS[@]}") || return 1
       cap_ts=$(printf '%s' "$cap_resp" | jq -r '.ts')
-      slacker_send_with_files "$channel" "$chan_id" "" "$cap_ts" "${files[@]}"
+      SLACKER_SH_PARTIAL_NOTE="The caption is already posted (ts $cap_ts). Do not send it again: add the files with --thread $cap_ts and no text."
+      slacker_send_with_files "$channel" "$chan_id" "" "$cap_ts" "$uploads"
       return $?
     fi
-    slacker_send_with_files "$channel" "$chan_id" "$text" "$thread_ts" "${files[@]}"
+    slacker_send_with_files "$channel" "$chan_id" "$text" "$thread_ts" "$uploads"
     return $?
   fi
 
@@ -120,23 +128,26 @@ slacker_send() {
     --argjson audience "$SLACKER_SH_DM_AUDIENCE" --arg kind "$SLACKER_SH_DM_TYPE"
 }
 
-slacker_send_with_files() {
-  local name="$1" chan_id="$2" text="$3" thread_ts="$4"; shift 4
-  local uploads="[]" path len fn up url fid resp
-
+# Upload the bytes of each file and print the [{id,title}] list that
+# completeUploadExternal takes. Nothing is visible in Slack until that call.
+slacker_upload_files() {
+  local uploads="[]" path len fn up url fid
   for path in "$@"; do
-    [ -f "$path" ] || { slacker_error file_not_found escalate "file not found: $path." \
-      "Check the path and retry."; return 1; }
     len=$(slacker_fsize "$path"); fn=$(basename "$path")
     up=$(slacker_api files.getUploadURLExternal \
       --data-urlencode "filename=$fn" --data-urlencode "length=$len") || return 1
     url=$(printf '%s' "$up" | jq -r '.upload_url')
     fid=$(printf '%s' "$up" | jq -r '.file_id')
-    curl -sSL --data-binary @"$path" "$url" >/dev/null \
+    curl -fsSL --connect-timeout 10 --max-time 300 --data-binary @"$path" "$url" >/dev/null \
       || { slacker_error upload_failed escalate "byte upload failed for $path." \
            "Retry; if it persists the file may be too large or the upload URL expired."; return 1; }
     uploads=$(jq -cn --argjson a "$uploads" --arg id "$fid" --arg t "$fn" '$a + [{id:$id,title:$t}]')
   done
+  printf '%s' "$uploads"
+}
+
+slacker_send_with_files() {
+  local name="$1" chan_id="$2" text="$3" thread_ts="$4" uploads="$5" resp
 
   # NB: completeUploadExternal ignores markdown_text and treats initial_comment as
   # raw Slack mrkdwn (verified) — file captions are the one non-Markdown surface.

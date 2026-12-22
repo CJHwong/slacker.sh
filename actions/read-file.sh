@@ -18,10 +18,8 @@ slacker_read_file() {
   [ -n "$input" ] || { echo "usage: slacker.sh read-file <permalink|Fid>" >&2; return 1; }
 
   local fileid
-  case "$input" in
-    F[A-Z0-9]*) fileid="$input" ;;
-    *)          fileid=$(printf '%s' "$input" | grep -oE 'F[A-Z0-9]{6,}' | head -1 || true) ;;
-  esac
+  if slacker_is_id F "$input"; then fileid="$input"
+  else fileid=$(printf '%s' "$input" | LC_ALL=C grep -oE 'F[A-Z0-9]{6,}' | head -1 || true); fi
   [ -n "$fileid" ] || { slacker_error no_file_id escalate "no file id found in '$input'." \
     "Pass a file id (Fxxxx) or a Slack file permalink."; return 1; }
 
@@ -56,6 +54,9 @@ slacker_read_file() {
     uname="$user"
   fi
 
+  # The name becomes part of a cache path, so a slash in it cannot stay.
+  local safename="${name//\//_}"
+
   local is_text=0
   case "$mime" in text/*|application/json|application/xml|application/x-ndjson) is_text=1 ;; esac
   case "$ftype" in text|javascript|json|csv|markdown|html|xml|yaml|yml|log|python|shell|java|c|cpp|go|rust|ruby|php|sql|diff|space) is_text=1 ;; esac
@@ -68,7 +69,7 @@ slacker_read_file() {
   if [ -z "$url" ]; then
     jq -rn -L "$SLACKER_ROOT/lib" "include \"render\"; $hdr + \"\n  <error>no url_private (external or restricted file)</error>\n</file>\"" \
       --arg id "$fileid" --arg name "$name" --arg ftype "$ftype" --arg mime "$mime" --arg size "$size" --arg user "$uname" --arg perma "$perma"
-    return 0
+    return 1
   fi
 
   if [ "$is_text" -eq 1 ]; then
@@ -79,19 +80,19 @@ slacker_read_file() {
     local rawfull contentf; rawfull=$(mktemp "${TMPDIR:-/tmp}/slacker_dl.XXXXXX")
     # -f so an HTTP 401/403 is a failure, not a "successful" download of the error
     # page. External files (Google Docs/Dropbox links shared into Slack) 401 here.
-    curl -fsSL -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$rawfull" \
+    curl -fsSL --connect-timeout 10 --max-time 300 -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$rawfull" \
       || { slacker_error download_failed escalate \
            "couldn't download file $fileid — Slack only serves its own hosted files, so this looks external or restricted." \
            "Open the permalink instead: $perma"; return 1; }
     # textf is the full text the cap applies to: the raw file, or for html and
     # email the rendered text, so the byte counts in <more> compare like with like.
-    local textf="$rawfull" savename="$fileid-$name"
+    local textf="$rawfull" savename="$fileid-$safename"
     contentf=$(mktemp "${TMPDIR:-/tmp}/slacker_file.XXXXXX")
     case "$mime/$ftype" in
       text/html*|*/html|*/email)  # reduce tags + decode entities, then cap
         textf=$(mktemp "${TMPDIR:-/tmp}/slacker_html.XXXXXX")
         jq -Rrs -L "$SLACKER_ROOT/lib" 'include "render"; html_to_text' < "$rawfull" > "$textf"
-        savename="$fileid-$name.txt" ;;
+        savename="$fileid-$safename.txt" ;;
     esac
     head -c "$SLACKER_FILE_TEXT_CAP" "$textf" > "$contentf"
     # Never truncate silently: over the cap, keep the full text in the cache and
@@ -112,8 +113,8 @@ slacker_read_file() {
   else
     local dir dest
     dir="$SLACKER_CACHE_DIR/files"; mkdir -p "$dir"
-    dest="$dir/$fileid-$name"
-    curl -fsSL -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$dest" \
+    dest="$dir/$fileid-$safename"
+    curl -fsSL --connect-timeout 10 --max-time 300 -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$dest" \
       || { slacker_error download_failed escalate \
            "couldn't download file $fileid — Slack only serves its own hosted files, so this looks external or restricted." \
            "Open the permalink instead: $perma"; return 1; }

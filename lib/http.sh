@@ -21,6 +21,8 @@ slacker_fsize() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1" 2>/dev/null; }
 # dispatcher). $1 code, $2 action, $3 message, $4 next-step.
 slacker_error() {
   local code="$1" action="$2" message="$3" next="$4" xml
+  # Set by an action that already changed something visible before this failure.
+  next="$next${SLACKER_SH_PARTIAL_NOTE:+ $SLACKER_SH_PARTIAL_NOTE}"
   if [ -n "${SLACKER_SH_DM_CHANNEL:-}" ]; then
     next="$next Include opened conversation $SLACKER_SH_DM_CHANNEL in your reply and distinguish opening from confirmed delivery. Do not reopen or retry blindly; inspect any partial delivery before a later retry."
   fi
@@ -185,28 +187,33 @@ slacker_explain_error() {
 # POSTs and returns the raw JSON body on stdout, WITHOUT checking .ok — the
 # caller inspects .error itself (used by react/pin to treat already_reacted /
 # no_reaction / already_pinned / not_pinned as a no-op success). A transport
-# failure still emits a structured <error> and returns non-zero.
+# failure still emits a structured <error> and returns non-zero. A write whose
+# outcome is unknown emits write_uncertain instead of an ordinary failure.
 slacker_api_raw() {
   # Enforce the token here (once), not in the dispatcher, so usage/help works
   # before a token is configured — the cost is only paid on a real API call.
   [ -n "${_SLACKER_TOKEN_OK:-}" ] || { slacker_require_token || return 1; _SLACKER_TOKEN_OK=1; }
   local method="$1"; shift
-  # --retry writes EVERY attempt's body, so a retried 429 leaves the rate-limit
-  # body concatenated in front of the successful one. jq then reads two
-  # documents from it: `.ok` becomes "false true", which does not equal "true",
-  # so a call that SUCCEEDED is reported as a failure — for a write that means
-  # the message was posted and the agent is told it was not, and a retry
-  # double-posts. The <error> code came out as two words ("ratelimited
-  # unknown") too, which no caller can switch on. -o truncates the file on each
-  # retry, so only the final attempt survives.
-  local respf rc
+  # -o truncates the file on each attempt, so only the last body survives. Bodies
+  # joined across retries would make jq read a successful call as a failure.
+  local respf rc=0
   respf=$(mktemp "${TMPDIR:-/tmp}/slacker_resp.XXXXXX")
-  curl -sS --retry 3 --retry-connrefused \
-    -X POST "$SLACKER_API_BASE/$method" \
-    -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" \
-    -H "Content-Type: application/x-www-form-urlencoded; charset=utf-8" \
-    -o "$respf" "$@"
-  rc=$?
+  if slacker_method_is_read "$method"; then
+    curl -sS --retry 3 --retry-connrefused --connect-timeout 10 --max-time 60 \
+      -X POST "$SLACKER_API_BASE/$method" \
+      -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" \
+      -H "Content-Type: application/x-www-form-urlencoded; charset=utf-8" \
+      -o "$respf" "$@" || rc=$?
+  else
+    slacker_post_write "$method" "$respf" "$@" || rc=$?
+  fi
+  if [ "$rc" -eq 75 ]; then
+    rm -f "$respf"
+    slacker_error write_uncertain recover \
+      "$method: no clear answer from Slack. The change may or may not have been made." \
+      "Do not send it again yet. First check the target (read-channel, read-message or the matching read command) to see whether it was posted. Run the command again only if it is not there."
+    return 1
+  fi
   if [ "$rc" -ne 0 ]; then
     rm -f "$respf"
     slacker_error network_error escalate \
@@ -218,10 +225,61 @@ slacker_api_raw() {
   rm -f "$respf"
 }
 
+# True for methods that are safe to repeat. Anything not listed counts as a write,
+# so a new method can never be sent twice by accident. conversations.open and
+# files.getUploadURLExternal change nothing that a second call would duplicate.
+slacker_method_is_read() {
+  case "$1" in
+    conversations.list|conversations.info|conversations.history|conversations.replies|\
+    conversations.members|conversations.open|users.list|users.info|users.conversations|\
+    users.lookupByEmail|users.getPresence|users.profile.get|usergroups.list|usergroups.users.list|\
+    files.info|files.list|files.getUploadURLExternal|search.*|dnd.info|pins.list|\
+    chat.getPermalink|chat.scheduledMessages.list|auth.test) return 0 ;;
+  esac
+  return 1
+}
+
+# slacker_post_write <method> <outfile> [curl args...]
+# One write. It repeats only when Slack cannot have acted: HTTP 429, or a refused
+# connection (curl exit 7). Returns 75 when the outcome is unknown (a timeout, a
+# dropped connection, a 5xx, an unreadable body), because a repeat could post twice.
+slacker_post_write() {
+  local method="$1" outf="$2" headf code rc wait_s attempt=0
+  shift 2
+  headf=$(mktemp "${TMPDIR:-/tmp}/slacker_head.XXXXXX")
+  while :; do
+    rc=0
+    : > "$outf"
+    code=$(curl -sS --connect-timeout 10 --max-time 60 \
+      -X POST "$SLACKER_API_BASE/$method" \
+      -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" \
+      -H "Content-Type: application/x-www-form-urlencoded; charset=utf-8" \
+      -D "$headf" -w '%{http_code}' -o "$outf" "$@") || rc=$?
+    [ "$rc" -eq 7 ] || [ "$code" = 429 ] || break
+    wait_s=$(tr -d '\r' < "$headf" | sed -n 's/^[Rr][Ee][Tt][Rr][Yy]-[Aa][Ff][Tt][Ee][Rr]: *\([0-9][0-9]*\)$/\1/p' | tail -1)
+    [ -n "$wait_s" ] || wait_s=$(( 1 << attempt ))
+    # A very long wait is the caller's decision, not a silent hang.
+    if [ "$attempt" -ge 3 ] || [ "$wait_s" -gt 120 ]; then break; fi
+    attempt=$(( attempt + 1 ))
+    sleep "$wait_s"
+  done
+  rm -f "$headf"
+  if [ "$rc" -eq 0 ] && [ "$code" = 429 ]; then
+    printf '{"ok":false,"error":"ratelimited"}' > "$outf"
+    return 0
+  fi
+  # 5, 6 and 7 fail before any request leaves this machine.
+  case "$rc" in 0) : ;; 5|6|7) return "$rc" ;; *) return 75 ;; esac
+  case "$code" in 5??) return 75 ;; esac
+  # Slack documents internal_error and fatal_error as "part of it may have worked".
+  jq -es 'length == 1 and (.[0] | type == "object" and has("ok")
+      and (.error != "internal_error" and .error != "fatal_error"))' "$outf" >/dev/null 2>&1 || return 75
+}
+
 # slacker_api <method> [curl --data-urlencode args...]
 # Returns the JSON body on stdout. On an API error, emits a structured <error>
 # (see slacker_explain_error) and returns non-zero.
-# curl --retry honors Retry-After on 429/503, so rate limits self-heal.
+# Rate limits self-heal: reads through curl --retry, writes in slacker_post_write.
 slacker_api() {
   local method="$1" body
   body=$(slacker_api_raw "$@") || return 1
@@ -268,11 +326,12 @@ slacker_fetch_paginated() {
   rm -f "$tmp"
 }
 
-# slacker_fetch_replies <channel> <ts> [cap]
-# Pulls a thread (parent + replies) following the cursor up to `cap` messages.
+# slacker_fetch_replies <channel> <ts> [cap] [until-ts]
+# Pulls a thread (parent + replies) following the cursor up to `cap` messages, and
+# past the cap until the message `until-ts` has been read.
 # Returns {messages:[...], truncated:bool}; truncated=true means more remain.
 slacker_fetch_replies() {
-  local channel="$1" ts="$2" cap="${3:-200}"
+  local channel="$1" ts="$2" cap="${3:-200}" until_ts="${4:-}"
   local cursor="" body got=0 truncated=false tmp
   tmp=$(mktemp "${TMPDIR:-/tmp}/slacker_rep.XXXXXX")
   while :; do
@@ -285,7 +344,10 @@ slacker_fetch_replies() {
     got=$(grep -c . "$tmp" 2>/dev/null || printf 0)
     cursor=$(printf '%s' "$body" | jq -r '.response_metadata.next_cursor // ""')
     if [ "$(printf '%s' "$body" | jq -r '.has_more')" = "true" ] && [ -n "$cursor" ]; then
-      [ "$got" -ge "$cap" ] && { truncated=true; break; }
+      if [ "$got" -ge "$cap" ] && { [ -z "$until_ts" ] \
+        || jq -es --arg t "$until_ts" 'any(.[]; .ts == $t)' "$tmp" >/dev/null; }; then
+        truncated=true; break
+      fi
     else
       break
     fi
@@ -321,7 +383,7 @@ slacker_fetch_list() {
   [ -n "$url" ] || { slacker_error no_list_url escalate "list $listid has no download url." \
     "Open the permalink instead: $SLACKER_SH_LIST_PERMALINK"; return 1; }
 
-  curl -fsSL -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$outf" \
+  curl -fsSL --connect-timeout 10 --max-time 300 -H "Authorization: Bearer ${SLACKER_SH_TOKEN}" "$url" -o "$outf" \
     || { slacker_error download_failed escalate "couldn't download list $listid." \
          "Open the permalink instead: $SLACKER_SH_LIST_PERMALINK"; return 1; }
 
