@@ -19,6 +19,9 @@ action_tests(){
   # shellcheck source=send-group.sh
   . "$ROOT/.dev/tests/send-group.sh"
   send_group_tests
+  # shellcheck source=mentions.sh
+  . "$ROOT/.dev/tests/mentions.sh"
+  mention_tests
   # shellcheck source=export.sh
   . "$ROOT/.dev/tests/export.sh"
   export_action_tests

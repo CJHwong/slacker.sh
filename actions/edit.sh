@@ -7,7 +7,7 @@
 # Sourced by slacker.sh with the action args as "$@".
 
 slacker_edit() {
-  local url="" chan="" ts="" text="" raw_mrkdwn="" endopts=""
+  local url="" chan="" ts="" text="" raw_mrkdwn="" plain_at="" endopts=""
   while [ $# -gt 0 ]; do
     if [ -z "$endopts" ]; then
       case "$1" in
@@ -15,6 +15,7 @@ slacker_edit() {
         --channel) slacker_flag_value "$1" "$#" || return 1; chan="$2"; shift 2; continue ;;
         --ts)      slacker_flag_value "$1" "$#" || return 1; ts="$2"; shift 2; continue ;;
         --mrkdwn)  raw_mrkdwn="true"; shift; continue ;;
+        --plain-at) plain_at="true"; shift; continue ;;
         -*)        echo "edit: unknown flag $1 (use -- before text that starts with a dash)" >&2; return 1 ;;
       esac
     fi
@@ -30,9 +31,11 @@ slacker_edit() {
     shift
   done
   if [ -z "$text" ]; then
-    echo "usage: slacker.sh edit <permalink>|--channel <ch> --ts <ts> \"new text\" [--mrkdwn]" >&2
+    echo "usage: slacker.sh edit <permalink>|--channel <ch> --ts <ts> \"new text\" [--mrkdwn] [--plain-at]" >&2
     return 1
   fi
+
+  slacker_check_mentions "$text" "$raw_mrkdwn" "$plain_at" || return 1
 
   local channels_file parsed cid mts perma
   channels_file=$(slacker_channels_cache) || return 1
