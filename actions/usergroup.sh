@@ -29,12 +29,11 @@ slacker_usergroup() {
   fi
 
   local q="${input#@}" sid meta members users_file umap
-  case "$q" in
-    S[A-Z0-9]*) sid="$q" ;;
-    *) sid=$(printf '%s' "$groups" | jq -r --arg q "$q" '
+  if slacker_is_id S "$q"; then sid="$q"
+  else sid=$(printf '%s' "$groups" | jq -r --arg q "$q" '
          ($q | ascii_downcase) as $ql |
-         [ .usergroups[] | select((.handle | ascii_downcase) == $ql or (.name | ascii_downcase) == $ql) ][0].id // ""') ;;
-  esac
+         [ .usergroups[] | select((.handle | ascii_downcase) == $ql or (.name | ascii_downcase) == $ql) ][0].id // ""')
+  fi
   if [ -z "$sid" ]; then slacker_error usergroup_not_found escalate "user group '$input' not found." \
     "Pass the group handle, name, or S-id."; return 1; fi
 

@@ -32,9 +32,9 @@ send_group_tests(){
 
   stub_reset
   xml "group send: duplicate aliases and caller removed" 'type="im"' \
-    send U1 --with @alice --with USELF -- Hello
+    send U1 --with @alice --with U0SELF -- Hello
   sent "group send: only unique other ids passed" 'users=U1 '
-  unsent "group send: caller excluded from open" 'users=USELF'
+  unsent "group send: caller excluded from open" 'users=U0SELF'
   stub_reset
   STUB_VARIANT=group-dm xml "group send: repeated --with and email" 'members_verified="true"' \
     send @alice --with bob@example.com --with U2 -- Hello
@@ -48,7 +48,7 @@ send_group_tests(){
     cli send U1 --with U2 --with U4 --with U5 --with U6 --with U7 --with U8 --with U9 --with U10 -- Hello
   unsent "group send: excessive audience never opens" 'conversations.open'
   stub_reset
-  oerr "group send: caller alone rejected" not_enough_users cli send USELF --with USELF -- Hello
+  oerr "group send: caller alone rejected" not_enough_users cli send U0SELF --with U0SELF -- Hello
   stub_reset
   oerr "group send: empty extra person rejected" bad_participants cli send U1 --with '' -- Hello
   stub_reset
@@ -104,7 +104,7 @@ send_group_tests(){
   STUB_TTL=9999999999 STUB_FAIL=users.list oerr "group send: failed directory refresh stops" \
     directory_refresh_failed cli send U1 --with @definitely-missing -- Hello
   stub_reset
-  oerr "group send: wrong user enrichment rejected" bad_identity cli send U1 --with UUNKNOWN -- Hello
+  oerr "group send: wrong user enrichment rejected" bad_identity cli send U1 --with U0UNKNOWN -- Hello
   stub_reset
   STUB_VARIANT=bad-self oerr "group send: bad caller rejected" bad_identity cli send U1 --with U2 -- Hello
   stub_reset

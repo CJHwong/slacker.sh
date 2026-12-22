@@ -18,10 +18,8 @@ slacker_read_file() {
   [ -n "$input" ] || { echo "usage: slacker.sh read-file <permalink|Fid>" >&2; return 1; }
 
   local fileid
-  case "$input" in
-    F[A-Z0-9]*) fileid="$input" ;;
-    *)          fileid=$(printf '%s' "$input" | grep -oE 'F[A-Z0-9]{6,}' | head -1 || true) ;;
-  esac
+  if slacker_is_id F "$input"; then fileid="$input"
+  else fileid=$(printf '%s' "$input" | LC_ALL=C grep -oE 'F[A-Z0-9]{6,}' | head -1 || true); fi
   [ -n "$fileid" ] || { slacker_error no_file_id escalate "no file id found in '$input'." \
     "Pass a file id (Fxxxx) or a Slack file permalink."; return 1; }
 

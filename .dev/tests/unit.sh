@@ -223,6 +223,14 @@ three"
   eq "permalink: reply carries thread_ts" \
     "$(printf 'C123\t1700000000.123456\t1699999999.000100')" \
     "$(slacker_parse_permalink 'https://x.slack.com/archives/C123/p1700000000123456?thread_ts=1699999999.000100&cid=C123')"
+  # Regression: links copied out of HTML or XML carry &amp;, once or twice, and
+  # the thread root after it was dropped.
+  local amp
+  for amp in '&amp;' '&amp;amp;'; do
+    eq "permalink: $amp keeps thread_ts" \
+      "C123"$'\t'"1700000000.123456"$'\t'"1699999999.000100" \
+      "$(slacker_parse_permalink "https://x.slack.com/archives/C123/p1700000000123456?cid=C123${amp}thread_ts=1699999999.000100")"
+  done
   oerr "permalink: unparseable -> bad_permalink" bad_permalink slacker_parse_permalink 'https://x.slack.com/nope'
 
   echo "== parse.sh: time =="
@@ -236,6 +244,42 @@ three"
   # A bare date is midnight, not "that day at the current clock time" (BSD's
   # fill-from-now), which made read-channel --since <today> return nothing.
   eq "to_epoch: bare 'YYYY-MM-DD' is midnight (UTC, minute)" 28442880 "$(( $(TZ=UTC slacker_to_epoch '2024-01-30') / 60 ))"
+  # Regression: BSD date ignored what followed the minutes, so 09:40Z meant 09:40
+  # local time and "09:40 tomorrow" was accepted; seconds came from the clock.
+  local spec
+  for spec in '2024-01-30 12:00' '2024-01-30T12:00:00' '2024-01-30T12:00Z' '2024-01-30T12:00:00.123Z' \
+              '2024-01-30 20:00+08:00' '2024-01-30T06:30:00-0530'; do
+    eq "parse_when: '$spec' to the second" 1706616000 "$(TZ=UTC slacker_parse_when "$spec")"
+  done
+  eq "parse_when: Z ignores the local zone" 1706616000 "$(TZ=EST5 slacker_parse_when '2024-01-30T12:00Z')"
+  eq "parse_when: no offset means the local zone" 1706634000 "$(TZ=EST5 slacker_parse_when '2024-01-30 12:00')"
+  for spec in '2024-01-30 12:00 nonsense' '2024-01-30T12:00:00Zjunk'; do
+    if slacker_parse_when "$spec" >/dev/null 2>&1; then no "parse_when: '$spec' is refused" "accepted"
+    else ok "parse_when: '$spec' is refused"; fi
+  done
+  # Regression: a leading zero made the number octal and the arithmetic died.
+  d=$(( $(date +%s) - $(slacker_to_epoch 08d) ))
+  if [ "$d" -ge 691195 ] && [ "$d" -le 691205 ]; then ok "to_epoch: relative 08d (ago)"; else no "to_epoch: relative 08d (ago)" "delta $d"; fi
+  d=$(( $(slacker_when_epoch +08m) - $(date +%s) ))
+  if [ "$d" -ge 475 ] && [ "$d" -le 485 ]; then ok "when_epoch: +08m"; else no "when_epoch: +08m" "delta $d"; fi
+  for spec in +m +1x2h +3 +2w; do oerr "when_epoch: $spec -> bad_time" bad_time slacker_when_epoch "$spec"; done
+
+  echo "== parse.sh: is it an id or a name? =="
+  # Regression: [A-Z] in a glob also matches lowercase under en_US.UTF-8, so a
+  # capitalized name was sent to Slack as an id.
+  local utf8; utf8=$(locale -a 2>/dev/null | grep -i '^en_US.utf-\{0,1\}8$' | head -1)
+  local value
+  for value in U1 U07ABC W0123ABCD UABCDEFGH; do
+    if LC_ALL="${utf8:-C}" slacker_is_id UW "$value"; then ok "is_id: $value"; else no "is_id: $value" "taken for a name"; fi
+  done
+  eq "resolve_user: Wendy is looked up in the directory" U7 \
+    "$(printf '%s' '{"U7":{"n":"Wendy","r":"","h":"","d":false}}' > "${TMPDIR:-/tmp}/slacker_wendy.$$"
+       LC_ALL="${utf8:-C}"; slacker_resolve_user '@Wendy' "${TMPDIR:-/tmp}/slacker_wendy.$$"
+       rm -f "${TMPDIR:-/tmp}/slacker_wendy.$$")"
+  for value in Wendy WENDY Wes2 U '' C100 U1-2; do
+    if LC_ALL="${utf8:-C}" slacker_is_id UW "$value"; then no "is_id: '$value' is no user id" "taken for an id"
+    else ok "is_id: '$value' is no user id"; fi
+  done
   if ! slacker_parse_when 'not-a-date' >/dev/null 2>&1; then ok "parse_when: garbage -> nonzero"; else no "parse_when: garbage -> nonzero" "should fail"; fi
   # relative "N<unit> ago": compare the span to now, allowing a few seconds slack.
   d=$(( $(date +%s) - $(slacker_to_epoch 7d) ))

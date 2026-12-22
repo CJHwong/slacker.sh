@@ -606,6 +606,18 @@ action_tests(){
   errs "whois: no args -> usage" 'usage: slacker.sh whois' cli whois
   errs "whois: unknown flag"     'unknown flag'            cli whois --nope
 
+  # A capitalized name that starts like an id goes through the directory.
+  local utf8; utf8=$(locale -a 2>/dev/null | grep -i '^en_US.utf-\{0,1\}8$' | head -1)
+  utf8="${utf8:-C}"
+  stub_reset
+  LC_ALL="$utf8" oerr "whois: @Wendy is a name, not an id" user_not_found cli whois '@Wendy'
+  stub_reset
+  LC_ALL="$utf8" oerr "usergroup: a capitalized name is looked up" usergroup_not_found \
+       cli usergroup Support
+  stub_reset
+  STUB_VARIANT=group-dm LC_ALL="$utf8" oerr "send --with: Doris is a person, not a channel" \
+       user_not_found cli send U1 --with Doris -- Hello
+
   echo "== actions/channel-info =="
   stub_reset
   xml "channel-info: topic"    '<topic>ship it'    channel-info '#general'

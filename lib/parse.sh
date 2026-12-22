@@ -3,25 +3,34 @@
 # Sourced by slacker.sh. Depends on: jq, date.
 
 # Parse a date/time string to epoch — portable (BSD `date -j`, then GNU `date -d`).
-# Accepts YYYY-MM-DD, "YYYY-MM-DD HH:MM", YYYY-MM-DDTHH:MM. Nonzero if unparseable.
+# Accepts YYYY-MM-DD, "YYYY-MM-DD HH:MM[:SS]", the T form, and a trailing Z or
+# ±HH:MM offset. Without an offset the time is local. Nonzero if unparseable.
 #
-# The ISO `T` separator is folded to a space first: busybox `date` (Alpine) has
-# no `-j`, and its `-d` parses "YYYY-MM-DD HH:MM" but not the `T` form — so the
-# T form used to fall through every branch and return empty. BSD and GNU both
-# take the space form, so normalizing up front makes one shape work everywhere.
-#
-# A bare date becomes midnight for the same reason: BSD `date -j` fills every
-# field the format omits from the current clock, so "2026-10-06" parsed as that
-# day at the time of the call, and --since <today> came back empty.
+# Every field is filled in before `date` sees it. BSD `date -j` takes a missing
+# field from the current clock and ignores trailing text, so "2026-10-06" meant
+# that day at this hour, and "...T09:40:00Z" silently meant 09:40 local.
 slacker_parse_when() {
-  local v="$1"
-  case "$v" in
-    ????-??-??T*) v="${v%%T*} ${v#*T}" ;;
-    ????-??-??)   v="$v 00:00" ;;
-  esac
-  date -j -f "%Y-%m-%d %H:%M" "$v" +%s 2>/dev/null && return 0
-  date -d "$v" +%s 2>/dev/null && return 0
-  return 1
+  local when_re='^([0-9]{4}-[0-9]{2}-[0-9]{2})([T ]([0-9]{2}:[0-9]{2})(:[0-9]{2})?(\.[0-9]+)?(Z|[+-][01][0-9]:?[0-5][0-9])?)?$'
+  local stamp zone offset=0 epoch
+  if ! [[ "$1" =~ $when_re ]]; then
+    date -d "$1" +%s 2>/dev/null && return 0
+    return 1
+  fi
+  stamp="${BASH_REMATCH[1]} ${BASH_REMATCH[3]:-00:00}${BASH_REMATCH[4]:-:00}"
+  zone="${BASH_REMATCH[6]}"
+  if [ -z "$zone" ]; then slacker__stamp_epoch "$stamp"; return $?; fi
+  if [ "$zone" != Z ]; then
+    offset=$(( 10#${zone:1:2} * 3600 + 10#${zone:${#zone}-2} * 60 ))
+    [ "${zone:0:1}" = + ] || offset=$(( -offset ))
+  fi
+  epoch=$(TZ=UTC0 slacker__stamp_epoch "$stamp") || return 1
+  printf '%s\n' "$(( epoch - offset ))"
+}
+
+# "YYYY-MM-DD HH:MM:SS" in the current TZ -> epoch.
+slacker__stamp_epoch() {
+  date -j -f "%Y-%m-%d %H:%M:%S" "$1" +%s 2>/dev/null && return 0
+  date -d "$1" +%s 2>/dev/null
 }
 
 # A "since" value -> epoch seconds. Accepts raw epoch, YYYY-MM-DD[ HH:MM], or a
@@ -31,16 +40,17 @@ slacker_to_epoch() {
   case "$input" in
     ''|*[!0-9]*)
       # relative "N<unit> ago": now minus the span. Falls through to date parsing
-      # if the prefix isn't a clean number (e.g. "7days", "tomorrow").
+      # if the prefix isn't a clean number (e.g. "7days", "tomorrow"). 10# keeps
+      # "08d" decimal instead of an invalid octal number.
       case "$input" in
         [0-9]*[dwh])
           num=${input%?}
           case "$num" in
             ''|*[!0-9]*) : ;;
             *) case "$input" in
-                 *h) printf '%s' "$(( $(date +%s) - num * 3600 ))";  return 0 ;;
-                 *d) printf '%s' "$(( $(date +%s) - num * 86400 ))"; return 0 ;;
-                 *w) printf '%s' "$(( $(date +%s) - num * 604800 ))"; return 0 ;;
+                 *h) printf '%s' "$(( $(date +%s) - 10#$num * 3600 ))";  return 0 ;;
+                 *d) printf '%s' "$(( $(date +%s) - 10#$num * 86400 ))"; return 0 ;;
+                 *w) printf '%s' "$(( $(date +%s) - 10#$num * 604800 ))"; return 0 ;;
                esac ;;
           esac ;;
       esac
@@ -93,12 +103,22 @@ slacker__miss_hint() {
   esac
 }
 
+# slacker_is_id <prefix-letters> <value>: is this a Slack id, not a name?
+# In bash 3.2, ranges such as [A-Z] also match lowercase under en_US.UTF-8, which made
+# "@Wendy" look like a user id. Named classes do not. All-letter values need the
+# length of a real id, so "@WENDY" stays a name.
+slacker_is_id() {
+  local rest="${2#?}"
+  case "$2" in ["$1"]?*) : ;; *) return 1 ;; esac
+  case "$rest" in *[![:upper:][:digit:]]*) return 1 ;; esac
+  case "$rest" in *[[:digit:]]*) return 0 ;; esac
+  [ "${#2}" -ge 9 ]
+}
+
 # #name / name / Cxxxx -> channel id (reverse lookup in the channels cache).
 slacker_resolve_channel() {
   local input="${1#\#}" channels_file="$2" id refresh=0
-  case "$input" in
-    [CGD][A-Z0-9]*) printf '%s' "$input"; return 0 ;;
-  esac
+  if slacker_is_id CGD "$input"; then printf '%s' "$input"; return 0; fi
   id=$(jq -r --arg n "$input" 'to_entries | map(select(.value == $n)) | (.[0].key // "")' "$channels_file")
   # A miss is the signal the directory is out of date, so rebuild once and look
   # again before calling the channel missing. Without this a long TTL turns every
@@ -128,8 +148,8 @@ slacker_resolve_channel() {
 # Strict email failures propagate instead of falling back.
 slacker_resolve_user() {
   local input="${1#@}" users_file="$2" result program refresh=0 strict="${3:-}"
+  if slacker_is_id UW "$input"; then printf '%s' "$input"; return 0; fi
   case "$input" in
-    [UW][A-Z0-9]*) printf '%s' "$input"; return 0 ;;
     *@*.*)  # an email -> Slack lookup, then exact message-history fallback
       if [ "$strict" = strict ]; then
         result=$(slacker_api users.lookupByEmail --data-urlencode "email=$input") || return 1
@@ -224,16 +244,19 @@ slacker_resolve_user() {
 # A channel display name: if it resolves to a user id (a DM), render dm:Name.
 slacker_dm_label() {
   local value="$1" users_file="$2"
-  case "$value" in
-    [UW][A-Z0-9]*) printf 'dm:%s' "$(jq -r --arg id "$value" '.[$id].n // $id' "$users_file")" ;;
-    *)             printf '%s' "$value" ;;
-  esac
+  if slacker_is_id UW "$value"; then
+    printf 'dm:%s' "$(jq -r --arg id "$value" '.[$id].n // $id' "$users_file")"
+  else
+    printf '%s' "$value"
+  fi
 }
 
 # A Slack permalink -> "channel_id<TAB>ts<TAB>thread_ts" (thread_ts may be empty).
 # https://x.slack.com/archives/C123/p1700000000123456?thread_ts=1699999999.000100&cid=C123
 slacker_parse_permalink() {
-  local url="$1" cid ppart secs micros ts thread
+  local url cid ppart secs micros ts="" thread
+  # Links copied out of HTML or XML carry &amp; (sometimes escaped twice).
+  url=$(printf '%s' "$1" | sed 's/&\(amp;\)\{1,\}/\&/g')
   cid=$(printf '%s' "$url"   | sed -n 's#.*/archives/\([A-Z0-9][A-Z0-9]*\)/.*#\1#p')
   ppart=$(printf '%s' "$url" | sed -n 's#.*/archives/[A-Z0-9]*/p\([0-9][0-9]*\).*#\1#p')
   thread=$(printf '%s' "$url" | sed -n 's#.*[?&]thread_ts=\([0-9.][0-9.]*\).*#\1#p')
@@ -275,11 +298,13 @@ slacker_resolve_target() {
       uid=$(slacker_resolve_user "$input" "$uf") || return 1
       resp=$(slacker_api conversations.open --data-urlencode "users=$uid") || return 1
       printf '%s' "$(printf '%s' "$resp" | jq -r '.channel.id')" ;;
-    [UW][A-Z0-9]*)
-      resp=$(slacker_api conversations.open --data-urlencode "users=$input") || return 1
-      printf '%s' "$(printf '%s' "$resp" | jq -r '.channel.id')" ;;
-    [CGD][A-Z0-9]*) printf '%s' "$input" ;;
-    *) slacker_resolve_channel "$input" "$channels_file" ;;
+    *)
+      if slacker_is_id UW "$input"; then
+        resp=$(slacker_api conversations.open --data-urlencode "users=$input") || return 1
+        printf '%s' "$(printf '%s' "$resp" | jq -r '.channel.id')"
+      else
+        slacker_resolve_channel "$input" "$channels_file"
+      fi ;;
   esac
 }
 
@@ -378,10 +403,8 @@ slacker_canvas_changes() {
 # the caller decides the error. Shared by read-canvas and edit-canvas: two copies
 # of this rule would drift the first time either one changed.
 slacker_canvas_id_from() {
-  case "$1" in
-    F[A-Z0-9]*) printf '%s' "$1"; return 0 ;;
-  esac
-  printf '%s' "$1" | grep -oE 'F[A-Z0-9]{6,}' | head -1 || true
+  if slacker_is_id F "$1"; then printf '%s' "$1"; return 0; fi
+  printf '%s' "$1" | LC_ALL=C grep -oE 'F[A-Z0-9]{6,}' | head -1 || true
 }
 
 # Raw-mrkdwn flag ($1 non-empty) -> the chat field name. Keeps send/edit/schedule
@@ -436,13 +459,16 @@ slacker_body_args() {
 
 # A "when" -> epoch. epoch | YYYY-MM-DD[ HH:MM] | ISO | +30m/+2h/+1d. For schedule.
 slacker_when_epoch() {
-  local w="$1" n
+  local w="$1" n unit=0
+  case "$w" in +*m) unit=60 ;; +*h) unit=3600 ;; +*d) unit=86400 ;; esac
+  n=${w#+}; n=${n%?}
+  case "$n" in ''|*[!0-9]*) unit=0 ;; esac
+  # 10# for the same reason as in slacker_to_epoch: "+08m" is not octal.
+  if [ "$unit" -gt 0 ]; then printf '%s' "$(( $(date +%s) + 10#$n * unit ))"; return 0; fi
   case "$w" in
-    +[0-9]*m) n=${w#+}; n=${n%m}; printf '%s' "$(( $(date +%s) + n * 60 ))" ;;
-    +[0-9]*h) n=${w#+}; n=${n%h}; printf '%s' "$(( $(date +%s) + n * 3600 ))" ;;
-    +[0-9]*d) n=${w#+}; n=${n%d}; printf '%s' "$(( $(date +%s) + n * 86400 ))" ;;
     ''|*[!0-9]*)
-      slacker_parse_when "$w" \
+      # A leading + is only ever a span. GNU date would read "+m" as a time zone.
+      { [ "$w" = "${w#+}" ] && slacker_parse_when "$w"; } \
         || { slacker_error bad_time recover "can't parse time '$w'." \
              "Use an epoch, 'YYYY-MM-DD HH:MM', or a relative +30m/+2h/+1d, then retry."; return 1; } ;;
     *) printf '%s' "$w" ;;
@@ -453,13 +479,20 @@ slacker_when_epoch() {
 # Sets the bounded SLACKER_SH_DM_* receipt fields in the caller, not a subshell.
 # shellcheck disable=SC2034  # Out-parameters consumed by send and error rendering.
 slacker_prepare_dm() {
-  local input
+  local input wrong_kind
   for input in "$@"; do
+    case "$input" in \#*|http://*|https://*) wrong_kind=1 ;; *) wrong_kind="" ;; esac
+    if [ -n "$wrong_kind" ] || slacker_is_id CGD "$input"; then
+      slacker_error bad_participants recover "--with requires individual people, not a channel or message link." \
+        "Pass the first person as the send target and each additional person after --with."
+      return 1
+    fi
+    if printf '%s' "$input" | jq -Re 'test("^[UW][A-Z0-9]+(,[UW][A-Z0-9]+)+$")' >/dev/null; then
+      slacker_error bad_participants recover "Not a single Slack user id: $input." \
+        "Pass each participant separately; do not use comma-separated ids."
+      return 1
+    fi
     case "$input" in
-      \#*|[CGD][A-Z0-9]*|http://*|https://*)
-        slacker_error bad_participants recover "--with requires individual people, not a channel or message link." \
-          "Pass the first person as the send target and each additional person after --with."
-        return 1 ;;
       -*) slacker_error bad_participants recover "Invalid participant: $input." \
             "Pass a handle, name, user id, or email after --with."; return 1 ;;
       '') slacker_error bad_participants recover "A participant is empty." \
@@ -477,11 +510,6 @@ slacker_prepare_dm() {
   users_file=$(slacker_users_cache) || return 1
   for input in "$@"; do
     uid=$(slacker_resolve_user "$input" "$users_file" strict) || return 1
-    if ! printf '%s' "$uid" | jq -Re 'test("^[UW][A-Z0-9]+$")' >/dev/null; then
-      slacker_error bad_participants recover "Not a single Slack user id: $uid." \
-        "Pass each participant separately; do not use comma-separated ids."
-      return 1
-    fi
     [ "$uid" = "$self" ] && continue
     case ",$ids," in *",$uid,"*) continue ;; esac
     ids="${ids:+$ids,}$uid"
