@@ -66,6 +66,7 @@ Quick reference — the common path from intent to command (prefix each with
 | Set cells in a list row | `edit-list <permalink> --where 'Name^=sit-cs-f:' --set 'Name=sit-cs-f: @me'` |
 | Post, or DM a person | `send <#chan\|@user> "text"` |
 | Reply in a thread | `send '#chan' "text" --thread <permalink>` |
+| Mention a person in the text | `whois @name` for the id, then `send '#chan' 'Hi <@U03ABC>'`; a plain `@name` notifies nobody |
 | React / pin / edit / delete | `react\|pin\|edit\|delete <permalink> …` |
 | Set your own profile status | `status "heads down" --emoji dart` · `status --clear` |
 | Schedule for later | `schedule '#chan' "text" --at +2h` |
@@ -115,6 +116,42 @@ Text that starts with a dash needs `--` first, or it parses as a flag:
 `send '#chan' -- '- first item'`. That covers a message opening with a Markdown
 bullet, which is the common case. `--` works in `send`, `edit`, `schedule` and
 `status`, and everything after it is text.
+
+## Mentioning people in a message
+
+**`@Name` in message text never notifies anyone.** Slack posts it as plain text
+and still answers `ok`. This holds for a full name, a handle and `@here`, with or
+without `--mrkdwn`. `@name` works only as a command *target* (`send @alice …`),
+where slacker.sh looks it up.
+
+| To mention | Write in the text | Get the id from |
+|---|---|---|
+| a person | `<@U03ABC>` | `whois <name\|email>`, or `id=` on a message they wrote |
+| a user group | `<!subteam^S012ABC>` | `usergroup` |
+| everyone active, or everyone in the channel | `<!here>`, `<!channel>` | no id; only when the user asked for it |
+
+```sh
+slacker.sh whois 'Alice Lee'          # -> <user id="U03ABC" …>
+slacker.sh send '#general' 'Hi <@U03ABC>, the build is green.'
+```
+
+Check the final text before every `send`, `edit` and `schedule`:
+
+1. Find each `@` in it. If it is meant to notify someone, replace it with the
+   form above. Leave emails and names that need no notification as they are.
+2. Take each id from a lookup in this session. Do not guess: Slack accepts an id
+   that does not exist. If `whois` reports an ambiguous name, ask the user.
+3. Keep the mention out of backticks and code fences, where it stays plain text.
+   Keep the text in single quotes, so the shell does not read `<`, `>` or `!`.
+
+Do this check before you send, because a read cannot do it afterwards: reads show
+both `<@U03ABC>` and a plain `@Alice Lee` as `@Alice Lee`. For the same reason,
+text copied from a read has lost its mentions. Put the ids back before you `send`
+or `edit` it.
+
+If a message went out with a plain `@Name`, do not count on `edit` to notify the
+person: that is not verified. Tell the user, and offer a new reply that carries
+the real mention.
 
 ## Sending to group chats
 
@@ -334,6 +371,8 @@ The mutate actions are visible to other people, so treat them with care:
 
 - **Confirm the target and text before sending** unless the user has clearly
   asked you to send right now. Echo back *what* you'll post and *where*.
+- **Check every mention before sending.** `@Name` in the text notifies nobody;
+  write `<@U…>`. See *Mentioning people in a message*.
 - **Never post to a channel the user didn't name.** Resolve `#channel`/`@user`
   exactly; if a name is ambiguous, ask rather than guess.
 - To test posting/reacting without bothering anyone, target your **own DM**
