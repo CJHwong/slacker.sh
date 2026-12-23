@@ -61,6 +61,7 @@ export_action_tests() {
   out=$(STUB_VARIANT=export-replies cli read-message --export --channel C100 --ts 1700000300.000100 --before "$cutoff" --cursor RPAGE2 --limit 1 2>/dev/null)
   want 'export replies: author and edit preserved' "$out" 'id="U2"'
   has 'export replies: edit flag' 'edited="true"' "$out"
+  has 'export replies: edit time' 'edited_ts="' "$out"
   has 'export replies: terminal receipt' 'has_more="false"' "$out"
   sent 'export replies: exact resume cursor' 'cursor=RPAGE2'
 
