@@ -16,6 +16,10 @@ unit_tests(){
     'a &gt; b &amp; c &lt;x&gt; end'
   wantfx "deactivated author mark" \
     "{user:\"U2\",ts:\"1700000000.0\",text:\"hi\"} | render_msg($U;{};{};\"\")" 'deactivated="true"'
+  wantfx "edit time" \
+    "{user:\"U1\",ts:\"1700000000.0\",text:\"hi\",edited:{user:\"U1\",ts:\"1700000009.000100\"}} | render_msg($U;{};{};\"\")" 'edited="true" edited_ts="1700000009.000100"'
+  wantfx "edit without a time keeps the message" \
+    "{user:\"U1\",ts:\"1700000000.0\",text:\"hi\",edited:true} | render_msg($U;{};{};\"\")" 'edited="true">'
   wantfx "tombstone file" \
     "{user:\"U1\",ts:\"1700000000.0\",text:\"f\",files:[{id:\"F1\",mode:\"tombstone\"}]} | render_msg($U;{};{};\"\")" 'deleted="true"'
   wantfx "reactions resolved" \

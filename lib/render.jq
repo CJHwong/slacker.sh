@@ -379,6 +379,7 @@ def render_msg($users; $channels; $threads; $target):
   + "\" time=\"" + (.ts | fmt_ts) + "\" ts=\"" + attr(.ts) + "\""
   + (if (.subtype == "bot_message") or ((.bot_id // null) != null and (.user // "") == "") then " bot=\"true\"" else "" end)
   + (if .edited then " edited=\"true\"" else "" end)
+  + ((.edited | objects | .ts // empty | " edited_ts=\"" + attr(.) + "\"") // "")
   + (if user_deleted($users; .user) then " deactivated=\"true\"" else "" end)
   + (if (.reply_count // 0) > 0 then " replies=\"" + ((.reply_count) | tostring) + "\"" else "" end)
   + (if .ts == $target then " target=\"true\"" else "" end) + ">\n"
